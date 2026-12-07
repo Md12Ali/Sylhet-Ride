@@ -80,7 +80,8 @@ function fromPhoton(f: PhotonFeature): PlaceResult | null {
   if (p.countrycode && p.countrycode.toUpperCase() !== "BD") return null;
   if (!isInSylhetDistrict({ lat, lng })) return null;
   const name = p.name ?? (p.street ? [p.street, p.housenumber].filter(Boolean).join(" ") : null);
-  if (!name) return null;
+  // OpenStreetMap is community-edited: skip entries whose "name" is really a note or comment.
+  if (!name || name.length > 60 || /https?:|warning|bribe|\?|!/i.test(name)) return null;
   const context = [p.locality, p.district, p.city, p.county].filter((v, i, a) => v && v !== name && a.indexOf(v) === i).slice(0, 2).join(", ") || null;
   return { id: `osm:${p.osm_type ?? "x"}${p.osm_id ?? `${lat},${lng}`}`, name, context, lat, lng, kind: KIND[p.osm_value ?? ""] ?? p.osm_value ?? "place", source: "osm" };
 }
