@@ -21,21 +21,32 @@
 - Payment options: cash, bKash, and Nagad / Rocket / cards via SSLCOMMERZ (online methods switch on when merchant credentials are added)
 - Live on Render (website + API) with a Neon PostgreSQL database
 
-## Phase 2 — Complete the customer and driver journeys (web)
+## ✅ Phase 2 — Customer and driver journeys on the website (Dec 2026)
 
-- [ ] Ride tracking page `/rides/[id]` — live driver marker, status timeline, cancel, share, pay with bKash, receipt, rating
-- [ ] Customer dashboard: profile, trip and payment history, saved places, notifications, complaints, emergency contacts
-- [ ] Customer fare-change approval flow (endpoint + UI) — fields already in the schema
-- [ ] Driver registration wizard with consent screen and document upload to private storage (signed upload URLs, type/size checks, SHA-256)
-- [ ] Driver web dashboard (useful before the app ships): online toggle, offers with countdown, active ride, earnings, document expiry alerts
-- [ ] Address search (geocoding) through a server proxy
-- [ ] SOS: confirm dialog → notify saved emergency contacts + support, share live link; shows 999
-- [ ] Terms / Privacy / Cancellation pages (placeholders until counsel provides text)
+- [x] Demo login: with no SMS gateway, demo mode shows the OTP on screen (admin codes go to the private server log only)
+- [x] Ride tracking page `/rides/[id]` — live driver marker, status timeline, trip PIN, driver photo / rating / vehicle number, call driver, share trip, SOS, cancel with reason, bKash / SSLCOMMERZ payment, rating, report a problem
+- [x] Trip PIN (like Pathao / Uber): driver can't start the trip without the passenger's 4-digit PIN
+- [x] SOS: one-tap 999, safety ticket for staff, SMS with live trip link to up to 5 emergency contacts (honest sent count)
+- [x] Customer account `/account`: active ride, pre-bookings, ride history, emergency contacts, saved places ("ride here"), complaints with replies, notifications, profile
+- [x] Public trip-sharing page `/share/[token]`
+- [x] Driver registration: details + vehicle (type, reg. no., model, year), document upload (private DB storage, type/size/magic-byte checks, SHA-256), consent, submit
+- [x] Required documents per vehicle type (motorcycles: no fitness / route permit); optional BRTA ride-sharing enlistment + insurance
+- [x] Driver dashboard `/driver`: online toggle with GPS + screen wake-lock, nearby offers with distance / fare / payment, accept, arriving → arrived → PIN → start → complete, cash received, cancel with reason, rate passenger, earnings & commission balance, document expiry
+- [x] Two-way phone contact during a live ride; two-way ratings
+- [x] Terms / Privacy / Cancellation pages (drafts — need a lawyer's review)
 
-## Phase 3 — Admin dashboard
+## ✅ Phase 3 — Admin dashboard (Dec 2026)
 
-- [ ] `/admin` in the Next.js app: overview KPIs, driver review queue with document viewer (signed URLs, every view audited), bookings, disputes, complaints, fare config editor with version history, commission balances & settlement, settings, audit log viewer
+- [x] `/admin`: KPIs + work queues (SOS, drivers to review, documents, complaints), driver review file with audited document viewer, verify / reject documents, approve / more info / suspend, bookings with cancel, customers with suspend, complaints & SOS with replies and internal notes, fare versions (create / activate), commission balances & settlement, CSV export, settings (demo mode, pause bookings, timeouts, radius, support contact), audit log
 - [ ] Two-person approval for activating live fares (optional)
+
+## Next up
+
+- [ ] SMS gateway (e.g. SSL Wireless, BulkSMSBD, Alpha SMS) — required before demo mode can be switched off
+- [ ] bKash and SSLCOMMERZ merchant credentials (sandbox first)
+- [ ] Promo codes / referral credit, scheduled-ride reminders, driver incentives
+- [ ] Masked calling (hide real numbers) through a BD telecom VoIP provider
+- [ ] Offline ride linking (like Pathao Connect) for street-hailed CNGs
 
 ## Phase 4 — Mobile apps (Expo, same API)
 

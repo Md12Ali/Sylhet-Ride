@@ -9,6 +9,7 @@ import { generateOtp, hashOtp, safeEqualHex } from "../../lib/crypto.js";
 import { issueRefreshToken, revokeRefreshToken, rotateRefreshToken, signAccessToken } from "../../lib/tokens.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { sendSms } from "../sms/sms.js";
+import { getSetting } from "../../lib/settings.js";
 
 export const authRouter = Router();
 
@@ -53,11 +54,26 @@ authRouter.post(
 
     const delivery = await sendSms(phone, `Your Sylhet Ride code is ${code}. It expires in 5 minutes. Never share this code.`);
     if (delivery === "FAILED") throw new HttpError(502, "SMS_FAILED", "We could not send the SMS. Please try again.");
-    if (delivery === "NOT_CONFIGURED" && config.NODE_ENV !== "development") {
+    // Demo mode without an SMS gateway: the code is shown on screen so the site can be tested.
+    // Never possible once demo mode is off (config refuses to start in production without SMS).
+    const demoMode = config.DEMO_MODE && (await getSetting("demo_mode", true)) !== false;
+    if (delivery === "NOT_CONFIGURED" && config.NODE_ENV !== "development" && !demoMode) {
       throw new HttpError(503, "SMS_NOT_CONFIGURED", "Login by SMS is not available yet.");
     }
+    // Admin accounts never get the code on screen: in demo mode it goes to the private server log only.
+    const isAdminPhone = (await prisma.user.findUnique({ where: { phone }, select: { role: true } }))?.role === "ADMIN";
+    if (delivery === "NOT_CONFIGURED" && demoMode && isAdminPhone) {
+      console.log(`[DEMO ADMIN OTP — NOT SENT] ${phone}: ${code}`);
+      res.json({ smsSent: false, delivery, expiresInSec: defaults.otpTtlSec, adminCodeInLogs: true });
+      return;
+    }
     // Honest reporting: the client is told whether an SMS really went out.
-    res.json({ smsSent: delivery === "SENT", delivery, expiresInSec: defaults.otpTtlSec });
+    res.json({
+      smsSent: delivery === "SENT",
+      delivery,
+      expiresInSec: defaults.otpTtlSec,
+      ...(delivery === "NOT_CONFIGURED" && demoMode ? { demoCode: code } : {}),
+    });
   }),
 );
 

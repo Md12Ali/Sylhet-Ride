@@ -3,11 +3,16 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { Logo } from "./Logo";
+import { homeForRole, rememberedRole, type Role } from "@/lib/api";
 
 export function Navbar() {
   const { t, locale, setLocale } = useI18n();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const [role, setRole] = useState<Role | null>(null);
+  useEffect(() => setRole(rememberedRole()), []);
+  const accountHref = role ? homeForRole(role) : "/login";
+  const accountLabel = role ? (locale === "bn" ? "আমার অ্যাকাউন্ট" : "My account") : t.nav.login;
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -51,8 +56,8 @@ export function Navbar() {
           >
             {t.lang.switch}
           </button>
-          <a href="/login" className="hidden rounded-full bg-emerald-accent px-4 py-2 text-sm font-semibold text-brand-950 shadow-sm transition hover:brightness-105 sm:inline-block">
-            {t.nav.login}
+          <a href={accountHref} className="hidden rounded-full bg-emerald-accent px-4 py-2 text-sm font-semibold text-brand-950 shadow-sm transition hover:brightness-105 sm:inline-block">
+            {accountLabel}
           </a>
           <button
             type="button"
@@ -80,9 +85,14 @@ export function Navbar() {
               </li>
             ))}
           </ul>
-          <a href="/login" className="block rounded-xl bg-brand-800 px-4 py-3 text-center font-semibold text-white">
-            {t.nav.login} / {t.nav.register}
+          <a href={accountHref} className="block rounded-xl bg-brand-800 px-4 py-3 text-center font-semibold text-white">
+            {role ? accountLabel : `${t.nav.login} / ${t.nav.register}`}
           </a>
+          {!role && (
+            <a href="/login?role=driver" className="mt-2 block rounded-xl border border-line px-4 py-3 text-center font-semibold text-brand-800">
+              {locale === "bn" ? "চালক হিসেবে যোগ দিন" : "Drive with Sylhet Ride"}
+            </a>
+          )}
         </div>
       )}
     </header>

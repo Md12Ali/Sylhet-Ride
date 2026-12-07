@@ -26,6 +26,13 @@ function pin(color: string, letter: string) {
 }
 const pickupIcon = pin("#065f3d", "A");
 const dropIcon = pin("#1c2421", "B");
+/** Driver's live position: a round badge with a small vehicle glyph. */
+const driverIcon = L.divIcon({
+  className: "",
+  iconSize: [36, 36],
+  iconAnchor: [18, 18],
+  html: `<svg width="36" height="36" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="#10b981" stroke="#fff" stroke-width="3"/><path d="M10 21v-5.5c0-1.2.8-2.3 2-2.6l.8-.2h9.5c1.5 0 2.7 1.2 2.7 2.7V21z" fill="#fff"/><circle cx="13" cy="22" r="2.4" fill="#052e1c"/><circle cx="23" cy="22" r="2.4" fill="#052e1c"/></svg>`,
+});
 
 /** Decodes a Google/OSRM encoded polyline (precision 5). */
 export function decodePolyline(str: string): [number, number][] {
@@ -111,11 +118,13 @@ export default function MapPicker(props: {
   /** Called when the A or B pin is dragged to a new spot. */
   onDrag?: (field: "pickup" | "destination", p: MapPoint) => void;
   user?: UserLocation | null;
+  /** Live driver position (ride tracking). */
+  driver?: MapPoint | null;
   onLocate?: () => void;
   locateLabel?: string;
   className?: string;
 }) {
-  const points = [props.pickup, props.destination].filter(Boolean) as MapPoint[];
+  const points = [props.pickup, props.destination, props.driver ?? null].filter(Boolean) as MapPoint[];
   const user = props.user ?? null;
   const dragEnd = (field: "pickup" | "destination") => ({
     dragend: (e: L.LeafletEvent) => {
@@ -139,6 +148,7 @@ export default function MapPicker(props: {
       )}
       {props.pickup && <Marker position={[props.pickup.lat, props.pickup.lng]} icon={pickupIcon} draggable={Boolean(props.onDrag)} eventHandlers={dragEnd("pickup")} zIndexOffset={1000} />}
       {props.destination && <Marker position={[props.destination.lat, props.destination.lng]} icon={dropIcon} draggable={Boolean(props.onDrag)} eventHandlers={dragEnd("destination")} />}
+      {props.driver && <Marker position={[props.driver.lat, props.driver.lng]} icon={driverIcon} zIndexOffset={2000} />}
       <RecenterButton user={user} onLocate={props.onLocate} label={props.locateLabel ?? "My location"} />
       {props.polyline && <Polyline positions={decodePolyline(props.polyline)} pathOptions={{ color: "#059660", weight: 5, opacity: 0.85 }} />}
     </MapContainer>

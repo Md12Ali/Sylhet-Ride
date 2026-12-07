@@ -133,7 +133,10 @@ const en = {
     change: "Change number",
     invalidPhone: "Enter a valid Bangladesh mobile number, e.g. 1712345678 or 01712345678.",
     smsNotSent: "SMS is not set up on this server yet, so no text was sent. In development the code appears in the API console.",
-    asDriver: "I'm a CNG driver",
+    asDriver: "I'm a driver (CNG, motorcycle, Noah or Hiace)",
+    demoCode: "Demo version: no SMS is sent yet, so your code is shown below.",
+    demoTap: "Your demo code — tap to fill in",
+    adminCode: "Admin login: no SMS gateway yet — the code is in the API server log on Render.",
   },
   vehicles: {
     title: "Choose your ride",
@@ -327,7 +330,10 @@ const bn: Dictionary = {
     change: "নম্বর পরিবর্তন",
     invalidPhone: "সঠিক বাংলাদেশি মোবাইল নম্বর দিন, যেমন 1712345678 বা 01712345678।",
     smsNotSent: "এই সার্ভারে এখনো এসএমএস চালু হয়নি, তাই কোনো মেসেজ পাঠানো হয়নি। ডেভেলপমেন্টে কোডটি API কনসোলে দেখা যায়।",
-    asDriver: "আমি একজন সিএনজি চালক",
+    asDriver: "আমি একজন চালক (সিএনজি, মোটরসাইকেল, নোয়া বা হায়েস)",
+    demoCode: "ডেমো সংস্করণ: এখনো এসএমএস পাঠানো হয় না, তাই আপনার কোড নিচে দেখানো হলো।",
+    demoTap: "আপনার ডেমো কোড — ট্যাপ করে বসান",
+    adminCode: "অ্যাডমিন লগ ইন: এখনো এসএমএস গেটওয়ে নেই — কোডটি Render-এর API সার্ভার লগে আছে।",
   },
   vehicles: {
     title: "বাহন বেছে নিন",

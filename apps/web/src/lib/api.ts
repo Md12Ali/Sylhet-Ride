@@ -108,3 +108,146 @@ export interface BookingView {
   estimatedFarePoisha: number;
   driver: null | { name: string | null; vehicle: { registrationNumber: string } | null };
 }
+
+/** Fetches a protected file (e.g. a document image) and returns a local object URL for <img>/<iframe>. */
+export async function apiBlobUrl(path: string): Promise<string> {
+  const doFetch = () =>
+    fetch(`${API}${path}`, {
+      credentials: "include",
+      headers: { "x-requested-with": "sylhet-ride-web", ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
+    });
+  let res = await doFetch();
+  if (res.status === 401 && (await refresh())) res = await doFetch();
+  if (!res.ok) throw new ApiError(res.status, "FILE", "Could not open the file");
+  return URL.createObjectURL(await res.blob());
+}
+
+export type Role = "CUSTOMER" | "DRIVER" | "ADMIN";
+export interface SessionUser {
+  id: string;
+  phone: string;
+  name: string | null;
+  role: Role;
+}
+
+/** Remembers the role (not a secret) so the public navbar can link to the right dashboard. */
+export function rememberRole(role: Role | null) {
+  try {
+    if (role) localStorage.setItem("sr_role", role);
+    else localStorage.removeItem("sr_role");
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export function rememberedRole(): Role | null {
+  try {
+    const r = localStorage.getItem("sr_role");
+    return r === "CUSTOMER" || r === "DRIVER" || r === "ADMIN" ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+export function homeForRole(role: Role): string {
+  return role === "DRIVER" ? "/driver" : role === "ADMIN" ? "/admin" : "/account";
+}
+
+export async function logout() {
+  await api("/api/auth/logout", { method: "POST", auth: false }).catch(() => undefined);
+  setAccessToken(null);
+  rememberRole(null);
+  window.location.href = "/";
+}
+
+export interface RideView {
+  id: string;
+  code: string;
+  status: string;
+  vehicleType: VehicleTypeCode;
+  dropoffDistrict: string | null;
+  scheduledFor: string | null;
+  tripPurpose: string | null;
+  customerNote: string | null;
+  paymentMethod: "CASH" | "BKASH" | "SSLCOMMERZ";
+  payment: { status: string; method: string; amountPoisha: number } | null;
+  pickup: { lat: number; lng: number; address: string | null };
+  dropoff: { lat: number; lng: number; address: string | null };
+  estimatedFarePoisha: number;
+  finalFarePoisha: number | null;
+  createdAt: string;
+  acceptedAt: string | null;
+  arrivedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+  cancelReason: string | null;
+  requestExpiresAt: string;
+  startPin: string | null;
+  myRating: number | null;
+  driver: null | {
+    name: string | null;
+    ratingAvg: string | number | null;
+    ratingCount: number;
+    phone: string | null;
+    vehicle: { registrationNumber: string; colour: string | null; model: string | null; type: VehicleTypeCode } | null;
+    location: { lat: number; lng: number; updatedAt: string } | null;
+  };
+}
+
+export interface RideListItem {
+  id: string;
+  code: string;
+  status: string;
+  pickupAddress: string | null;
+  dropoffAddress: string | null;
+  estimatedFarePoisha: number;
+  finalFarePoisha: number | null;
+  paymentMethod: string;
+  createdAt: string;
+}
+
+export interface DriverRideView {
+  id: string;
+  code: string;
+  status: string;
+  vehicleType: VehicleTypeCode;
+  dropoffDistrict: string | null;
+  scheduledFor: string | null;
+  tripPurpose: string | null;
+  customerNote: string | null;
+  paymentMethod: string;
+  pickup: { lat: number; lng: number; address: string | null };
+  dropoff: { lat: number; lng: number; address: string | null };
+  estimatedFarePoisha: number;
+  finalFarePoisha: number | null;
+  customer: { firstName: string; phone: string | null };
+  payment: { status: string; amountPoisha: number } | null;
+  pinRequired: boolean;
+  navigationUrl: string;
+}
+
+/** Reads a File into base64 (no data: prefix). Photos are shrunk first so uploads work on slow mobile data. */
+export async function fileToUpload(file: File): Promise<{ mimeType: string; dataBase64: string }> {
+  let blob: Blob = file;
+  let mimeType = file.type;
+  if (file.type.startsWith("image/") && file.size > 600_000) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      blob = await new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error("compress"))), "image/jpeg", 0.82));
+      mimeType = "image/jpeg";
+    } catch {
+      /* keep the original */
+    }
+  }
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...Array.from(buf.subarray(i, i + 0x8000)));
+  return { mimeType, dataBase64: btoa(bin) };
+}

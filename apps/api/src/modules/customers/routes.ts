@@ -1,7 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
-import { maskBdMobile, maskNid, normaliseNid } from "@sylhet-ride/core";
+import { maskBdMobile, maskNid, normaliseBdMobile, normaliseNid } from "@sylhet-ride/core";
 import { prisma } from "../../lib/prisma.js";
 import { audit } from "../../lib/audit.js";
 import { encryptField, hashIdentifier, last4 } from "../../lib/crypto.js";
@@ -69,5 +69,57 @@ customersRouter.put(
       await audit(tx, { req, action: customer.nidNumberEnc ? "customer.nid_update" : "customer.nid_add", entityType: "customer", entityId: customer.id, after: { last4: last4(nid), usedByOtherAccounts: sharedWith } });
     });
     res.json({ nid: maskNid(nid) });
+  }),
+);
+
+// ───────────────────────────── Profile extras ─────────────────────────────
+
+/** Trusted / emergency contacts (up to 5), alerted when the customer presses SOS. */
+customersRouter.get(
+  "/me/emergency-contacts",
+  ah(async (req, res) => {
+    const items = await prisma.emergencyContact.findMany({ where: { userId: req.auth!.userId }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, phone: true, relation: true } });
+    res.json({ items });
+  }),
+);
+
+customersRouter.post(
+  "/me/emergency-contacts",
+  ah(async (req, res) => {
+    const body = z.object({ name: z.string().trim().min(2).max(60), phone: z.string().max(20), relation: z.string().trim().max(30).optional() }).parse(req.body);
+    const phone = normaliseBdMobile(body.phone);
+    if (!phone) throw badRequest("INVALID_PHONE", "Enter a valid Bangladesh mobile number.");
+    const count = await prisma.emergencyContact.count({ where: { userId: req.auth!.userId } });
+    if (count >= 5) throw badRequest("TOO_MANY", "You can save up to 5 emergency contacts.");
+    const c = await prisma.emergencyContact.create({ data: { userId: req.auth!.userId, name: body.name, phone, relation: body.relation }, select: { id: true, name: true, phone: true, relation: true } });
+    res.status(201).json(c);
+  }),
+);
+
+customersRouter.delete(
+  "/me/emergency-contacts/:id",
+  ah(async (req, res) => {
+    await prisma.emergencyContact.deleteMany({ where: { id: req.params.id, userId: req.auth!.userId } });
+    res.json({ ok: true });
+  }),
+);
+
+const savedPlaceSchema = z.object({ label: z.string().trim().min(1).max(30), address: z.string().trim().max(200), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+
+/** Saved places (Home, Work, …) for one-tap booking. */
+customersRouter.get(
+  "/me/places",
+  ah(async (req, res) => {
+    const c = await prisma.customer.findUnique({ where: { userId: req.auth!.userId }, select: { savedLocations: true } });
+    res.json({ items: Array.isArray(c?.savedLocations) ? c!.savedLocations : [] });
+  }),
+);
+
+customersRouter.put(
+  "/me/places",
+  ah(async (req, res) => {
+    const { items } = z.object({ items: z.array(savedPlaceSchema).max(10) }).parse(req.body);
+    await prisma.customer.update({ where: { userId: req.auth!.userId }, data: { savedLocations: items } });
+    res.json({ items });
   }),
 );

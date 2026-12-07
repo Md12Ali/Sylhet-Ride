@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { normaliseBdMobile } from "@sylhet-ride/core";
 import { useI18n } from "@/i18n/I18nProvider";
-import { api, ApiError, setAccessToken } from "@/lib/api";
+import { api, ApiError, homeForRole, rememberRole, setAccessToken, type Role } from "@/lib/api";
 import { Logo } from "@/components/Logo";
 
 function LoginForm() {
@@ -19,6 +19,7 @@ function LoginForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [demoCode, setDemoCode] = useState<string | null>(null);
 
   const sendCode = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -26,8 +27,10 @@ function LoginForm() {
     if (!normaliseBdMobile(phone)) return setError(t.login.invalidPhone);
     setBusy(true);
     try {
-      const r = await api<{ smsSent: boolean }>("/api/auth/otp/request", { body: { phone }, auth: false });
-      setNotice(r.smsSent ? null : t.login.smsNotSent); // honest: tell the user when no SMS actually went out
+      const r = await api<{ smsSent: boolean; demoCode?: string; adminCodeInLogs?: boolean }>("/api/auth/otp/request", { body: { phone }, auth: false });
+      // Honest: tell the user when no SMS actually went out. In demo mode the code is shown here instead.
+      setDemoCode(r.demoCode ?? null);
+      setNotice(r.smsSent ? null : r.demoCode ? t.login.demoCode : r.adminCodeInLogs ? t.login.adminCode : t.login.smsNotSent);
       setStep("code");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.common.error);
@@ -41,15 +44,16 @@ function LoginForm() {
     setError(null);
     setBusy(true);
     try {
-      const r = await api<{ accessToken: string }>("/api/auth/otp/verify", {
+      const r = await api<{ accessToken: string; user: { role: Role } }>("/api/auth/otp/verify", {
         body: { phone, code, name: name.trim() || undefined, registerAs: asDriver ? "DRIVER" : "CUSTOMER" },
         auth: false,
       });
       setAccessToken(r.accessToken);
+      rememberRole(r.user.role);
       // Only same-site relative redirects are followed (prevents open-redirect abuse).
-      const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-      // Driver and admin dashboards are the next build phase; everyone returns to the site for now.
-      window.location.href = safeNext;
+      const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+      // Customers go back to booking; drivers and admins to their dashboards.
+      window.location.href = safeNext ?? (r.user.role === "CUSTOMER" ? "/" : homeForRole(r.user.role));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.common.error);
     } finally {
@@ -86,6 +90,12 @@ function LoginForm() {
           ) : (
             <form onSubmit={verify} className="mt-6 space-y-4">
               {notice && <p className="rounded-xl bg-tea/30 p-3 text-sm text-brand-950">{notice}</p>}
+              {demoCode && (
+                <button type="button" onClick={() => setCode(demoCode)} className="w-full rounded-xl border-2 border-dashed border-brand-700 p-3 text-center">
+                  <span className="block text-xs font-semibold text-muted">{t.login.demoTap}</span>
+                  <span className="block text-3xl font-extrabold tracking-[0.4em] text-brand-900">{demoCode}</span>
+                </button>
+              )}
               <label className="block">
                 <span className="text-sm font-semibold text-ink">{t.login.code}</span>
                 <input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} className="mt-1.5 w-full rounded-xl border-2 border-line px-3 py-3 text-center text-2xl font-bold tracking-[0.5em] outline-none focus:border-emerald-accent" required />

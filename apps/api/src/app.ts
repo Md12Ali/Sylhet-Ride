@@ -15,6 +15,7 @@ import { adminRouter } from "./modules/admin/routes.js";
 import { publicRouter } from "./modules/public/routes.js";
 import { placesRouter } from "./modules/places/routes.js";
 import { customersRouter } from "./modules/customers/routes.js";
+import { accountRouter } from "./modules/account/routes.js";
 
 export function createApp() {
   const app = express();
@@ -24,6 +25,8 @@ export function createApp() {
 
   app.use(helmet());
   app.use(cors({ origin: config.WEB_ORIGIN, credentials: true }));
+  // Document uploads (base64, max 4 MB file) get a larger body limit; everything else stays small.
+  app.use("/api/driver/me/documents", express.json({ limit: "6mb" }));
   app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));
@@ -37,6 +40,7 @@ export function createApp() {
   app.use("/api/places", placesRouter);
   app.use("/api/fares", faresRouter);
   app.use("/api/customers", customersRouter);
+  app.use("/api/me", accountRouter);
   app.use("/api/bookings", bookingsRouter);
   app.use("/api/driver", driversRouter);
   app.use("/api/payments", paymentsRouter);

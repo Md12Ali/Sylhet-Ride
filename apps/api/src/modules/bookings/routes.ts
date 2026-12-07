@@ -1,11 +1,15 @@
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
+import { config } from "../../config.js";
+import { sendSms } from "../sms/sms.js";
 import { prisma } from "../../lib/prisma.js";
 import { ah, notFound } from "../../lib/errors.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { bookingViewForCustomer, changeStatus, createBooking, createShareLink } from "./service.js";
 
 export const bookingsRouter = Router();
+const sosLimiter = rateLimit({ windowMs: 10 * 60_000, limit: 5, standardHeaders: "draft-7", legacyHeaders: false });
 bookingsRouter.use(requireAuth, requireRole("CUSTOMER"));
 
 bookingsRouter.post(
@@ -103,5 +107,57 @@ bookingsRouter.post(
       return r;
     });
     res.status(201).json({ id: review.id });
+  }),
+);
+
+/**
+ * SOS. Records a safety incident for the support team, shares the live trip link with the
+ * customer's emergency contacts by SMS, and reports honestly how many messages actually went out.
+ * The website also shows a one-tap call to 999 (national emergency service).
+ */
+bookingsRouter.post(
+  "/:id/sos",
+  sosLimiter,
+  ah(async (req, res) => {
+    const body = z.object({ lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }).parse(req.body ?? {});
+    const b = await prisma.booking.findFirst({
+      where: { id: req.params.id, customer: { userId: req.auth!.userId } },
+      include: { customer: { include: { user: { select: { name: true } } } }, vehicle: { select: { registrationNumber: true } }, driver: { include: { user: { select: { name: true } } } } },
+    });
+    if (!b) throw notFound("Booking");
+    const live = ["DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "TRIP_STARTED"].includes(b.status);
+    const where = body.lat != null && body.lng != null ? ` Location: https://maps.google.com/?q=${body.lat},${body.lng}` : "";
+    await prisma.complaint.create({
+      data: { reporterId: req.auth!.userId, bookingId: b.id, category: "SAFETY", isSafety: true, description: `SOS pressed during ride ${b.code} (${b.status}).${where}` },
+    });
+    let shareUrl: string | null = null;
+    if (live) {
+      const { token } = await createShareLink(req.auth!.userId, b.id);
+      shareUrl = `${config.WEB_ORIGIN}/share/${token}`;
+    }
+    const contacts = await prisma.emergencyContact.findMany({ where: { userId: req.auth!.userId } });
+    const who = b.customer.user.name ?? "A Sylhet Ride passenger";
+    const vehicle = b.vehicle ? ` Vehicle ${b.vehicle.registrationNumber}.` : "";
+    const message = `SOS from ${who} on Sylhet Ride (${b.code}).${vehicle}${shareUrl ? ` Live trip: ${shareUrl}` : ""}${where} Call 999 if they are in danger.`;
+    let sent = 0;
+    for (const c of contacts) if ((await sendSms(c.phone, message)) === "SENT") sent++;
+    res.json({ contacts: contacts.length, smsSent: sent, shareUrl, emergencyNumber: "999" });
+  }),
+);
+
+/** The assigned driver's verified profile photo, so the customer can check who is picking them up. */
+bookingsRouter.get(
+  "/:id/driver-photo",
+  ah(async (req, res) => {
+    const b = await prisma.booking.findFirst({
+      where: { id: req.params.id, customer: { userId: req.auth!.userId }, status: { in: ["DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "TRIP_STARTED"] } },
+      select: { driverId: true },
+    });
+    if (!b?.driverId) throw notFound("Driver photo");
+    const doc = await prisma.driverDocument.findFirst({ where: { driverId: b.driverId, type: "PROFILE_PHOTO", reviewStatus: "VERIFIED", deletedAt: null }, orderBy: { uploadedAt: "desc" } });
+    const blob = doc ? await prisma.documentBlob.findUnique({ where: { storageKey: doc.storageKey } }) : null;
+    if (!blob) throw notFound("Driver photo");
+    res.setHeader("cache-control", "private, max-age=300");
+    res.type(blob.mimeType).send(Buffer.from(blob.data));
   }),
 );

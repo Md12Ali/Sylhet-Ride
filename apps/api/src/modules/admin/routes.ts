@@ -10,6 +10,7 @@ import { requireAuth, requirePermission, requireRole } from "../../middleware/au
 import { notify } from "../notifications/service.js";
 import { changeStatus } from "../bookings/service.js";
 import { toCoreConfig } from "../fares/service.js";
+import { requiredDocumentsFor } from "../../config.js";
 
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireRole("ADMIN"));
@@ -32,6 +33,14 @@ adminRouter.get(
       prisma.commissionLedger.aggregate({ where: { commissionStatus: "OUTSTANDING" }, _sum: { commissionPoisha: true } }),
       prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 10, select: { action: true, entityType: true, createdAt: true } }),
     ]);
+    const [pendingDriverDocs, pendingVehicleDocs, openComplaints, openSafety, activeRides, scheduled] = await Promise.all([
+      prisma.driverDocument.count({ where: { reviewStatus: "PENDING", deletedAt: null } }),
+      prisma.vehicleDocument.count({ where: { reviewStatus: "PENDING", deletedAt: null } }),
+      prisma.complaint.count({ where: { status: { in: ["OPEN", "IN_PROGRESS"] } } }),
+      prisma.complaint.count({ where: { status: { in: ["OPEN", "IN_PROGRESS"] }, isSafety: true } }),
+      prisma.booking.count({ where: { status: { in: ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "TRIP_STARTED"] } } }),
+      prisma.booking.count({ where: { status: "SCHEDULED" } }),
+    ]);
     const count = <T extends { _count: number }>(rows: T[], pick: (r: T) => string, key: string) => rows.find((r) => pick(r) === key)?._count ?? 0;
     res.json({
       customers,
@@ -53,6 +62,7 @@ adminRouter.get(
         commissionPoisha: completedSums._sum.commissionPoisha ?? 0,
         commissionOutstandingPoisha: outstanding._sum.commissionPoisha ?? 0,
       },
+      queues: { pendingDocuments: pendingDriverDocs + pendingVehicleDocs, openComplaints, openSafety, activeRides, scheduled },
       recentActivity: recent,
     });
   }),
@@ -310,5 +320,174 @@ adminRouter.put(
     });
     invalidateSetting(key);
     res.json({ ok: true });
+  }),
+);
+
+// ───────────────────────────── Admin dashboard extras ─────────────────────────────
+
+/** Who am I and what may I do — the admin website hides sections the role can't use. */
+adminRouter.get(
+  "/me",
+  ah(async (req, res) => {
+    const admin = await prisma.adminUser.findUnique({ where: { userId: req.auth!.userId }, include: { role: true, user: { select: { name: true, phone: true } } } });
+    if (!admin || !admin.isActive) throw notFound("Admin");
+    res.json({ name: admin.user.name, phone: maskBdMobile(admin.user.phone), role: admin.role.name, permissions: admin.role.permissions });
+  }),
+);
+
+/** Full driver file for the review screen. Numbers stay masked; document files open through an audited link. */
+adminRouter.get(
+  "/drivers/:id",
+  requirePermission("drivers:read"),
+  ah(async (req, res) => {
+    const d = await prisma.driver.findUnique({
+      where: { id: req.params.id },
+      include: {
+        user: { select: { name: true, phone: true, status: true, createdAt: true } },
+        documents: { where: { deletedAt: null }, orderBy: { uploadedAt: "desc" } },
+        vehicles: { include: { documents: { where: { deletedAt: null }, orderBy: { uploadedAt: "desc" } } } },
+        verificationRecords: { orderBy: { createdAt: "desc" }, take: 20 },
+        balance: true,
+      },
+    });
+    if (!d) throw notFound("Driver");
+    const vehicle = d.vehicles.find((v) => v.isActive) ?? d.vehicles[0] ?? null;
+    const doc = (kind: "driver" | "vehicle") => (x: { id: string; type: string; mimeType: string; sizeBytes: number; reviewStatus: string; reviewNote: string | null; expiresAt: Date | null; uploadedAt: Date }) => ({ id: x.id, kind, type: x.type, mimeType: x.mimeType, sizeBytes: x.sizeBytes, reviewStatus: x.reviewStatus, reviewNote: x.reviewNote, expiresAt: x.expiresAt, uploadedAt: x.uploadedAt });
+    const trips = await prisma.booking.count({ where: { driverId: d.id, status: "TRIP_COMPLETED" } });
+    res.json({
+      id: d.id,
+      userId: d.userId,
+      name: d.user.name,
+      phone: maskBdMobile(d.user.phone),
+      accountStatus: d.user.status,
+      status: d.status,
+      isOnline: d.isOnline,
+      dateOfBirth: d.dateOfBirth,
+      operatingArea: d.operatingArea,
+      nid: d.nidLast4 ? `•••• ${d.nidLast4}` : null,
+      licence: d.licenceLast4 ? `•••• ${d.licenceLast4}` : null,
+      licenceExpiresAt: d.licenceExpiresAt,
+      consentGivenAt: d.consentGivenAt,
+      ratingAvg: d.ratingAvg,
+      ratingCount: d.ratingCount,
+      trips,
+      balancePoisha: d.balance?.balancePoisha ?? 0,
+      vehicle: vehicle ? { registrationNumber: vehicle.registrationNumber, type: vehicle.type, model: vehicle.model, year: vehicle.year, colour: vehicle.colour, seats: vehicle.seats } : null,
+      requiredDocuments: requiredDocumentsFor(vehicle?.type),
+      documents: [...d.documents.map(doc("driver")), ...(vehicle?.documents ?? []).map(doc("vehicle"))],
+      history: d.verificationRecords,
+      createdAt: d.user.createdAt,
+    });
+  }),
+);
+
+/** Opens a driver/vehicle document. Every view is written to the audit log. */
+adminRouter.get(
+  "/documents/:kind/:id/file",
+  requirePermission("drivers:review"),
+  ah(async (req, res) => {
+    const kind = z.enum(["driver", "vehicle"]).parse(req.params.kind);
+    const doc = kind === "driver" ? await prisma.driverDocument.findUnique({ where: { id: req.params.id } }) : await prisma.vehicleDocument.findUnique({ where: { id: req.params.id } });
+    if (!doc) throw notFound("Document");
+    const blob = await prisma.documentBlob.findUnique({ where: { storageKey: doc.storageKey } });
+    if (!blob) throw notFound("Document file");
+    await audit(prisma, { req, action: "document.view", entityType: `${kind}_document`, entityId: doc.id });
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-disposition", "inline");
+    res.type(blob.mimeType).send(Buffer.from(blob.data));
+  }),
+);
+
+adminRouter.get(
+  "/customers",
+  requirePermission("bookings:read"),
+  ah(async (req, res) => {
+    const q = z.object({ search: z.string().trim().max(50).optional(), page: z.coerce.number().int().min(1).default(1) }).parse(req.query);
+    const where: Prisma.CustomerWhereInput = q.search ? { user: { OR: [{ name: { contains: q.search, mode: "insensitive" } }, { phone: { contains: q.search.replace(/^0/, "") } }] } } : {};
+    const [items, total] = await Promise.all([
+      prisma.customer.findMany({ where, include: { user: { select: { id: true, name: true, phone: true, status: true, createdAt: true } }, _count: { select: { bookings: true } } }, orderBy: { createdAt: "desc" }, skip: (q.page - 1) * 25, take: 25 }),
+      prisma.customer.count({ where }),
+    ]);
+    res.json({
+      total,
+      items: items.map((c) => ({ userId: c.user.id, name: c.user.name, phone: maskBdMobile(c.user.phone), status: c.user.status, nid: c.nidLast4 ? `•••••• ${c.nidLast4}` : null, ratingAvg: c.ratingAvg, rides: c._count.bookings, createdAt: c.user.createdAt })),
+    });
+  }),
+);
+
+/** Suspend or re-activate any customer or driver account (not admins). */
+adminRouter.post(
+  "/users/:id/status",
+  requirePermission("bookings:write"),
+  ah(async (req, res) => {
+    const body = z.object({ status: z.enum(["ACTIVE", "SUSPENDED"]), note: z.string().trim().min(3).max(500) }).parse(req.body);
+    const u = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!u || u.role === "ADMIN") throw notFound("User");
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: u.id }, data: { status: body.status } });
+      if (body.status === "SUSPENDED") {
+        await tx.refreshToken.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        await tx.driver.updateMany({ where: { userId: u.id }, data: { isOnline: false } });
+      }
+      await audit(tx, { req, action: `user.${body.status.toLowerCase()}`, entityType: "user", entityId: u.id, before: { status: u.status }, after: { status: body.status, note: body.note } });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.get(
+  "/complaints",
+  requirePermission("bookings:read"),
+  ah(async (req, res) => {
+    const q = z.object({ status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]).optional() }).parse(req.query);
+    const items = await prisma.complaint.findMany({
+      where: q.status ? { status: q.status } : {},
+      orderBy: [{ isSafety: "desc" }, { createdAt: "desc" }],
+      take: 100,
+      include: { reporter: { select: { name: true, phone: true, role: true } }, booking: { select: { id: true, code: true } }, messages: { orderBy: { createdAt: "asc" }, include: { author: { select: { name: true, role: true } } } } },
+    });
+    res.json({
+      items: items.map((c) => ({
+        id: c.id, category: c.category, description: c.description, isSafety: c.isSafety, status: c.status, resolution: c.resolution, createdAt: c.createdAt,
+        reporter: { name: c.reporter.name, phone: maskBdMobile(c.reporter.phone), role: c.reporter.role },
+        booking: c.booking,
+        messages: c.messages.map((m) => ({ body: m.body, isInternal: m.isInternal, createdAt: m.createdAt, author: m.author.name, authorRole: m.author.role })),
+      })),
+    });
+  }),
+);
+
+adminRouter.post(
+  "/complaints/:id",
+  requirePermission("bookings:write"),
+  ah(async (req, res) => {
+    const body = z.object({ status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]).optional(), resolution: z.string().trim().max(2000).optional(), message: z.string().trim().min(1).max(2000).optional(), internal: z.boolean().default(false) }).parse(req.body);
+    const c = await prisma.complaint.findUnique({ where: { id: req.params.id } });
+    if (!c) throw notFound("Complaint");
+    await prisma.$transaction(async (tx) => {
+      if (body.status || body.resolution !== undefined) await tx.complaint.update({ where: { id: c.id }, data: { ...(body.status ? { status: body.status } : {}), ...(body.resolution !== undefined ? { resolution: body.resolution } : {}), assignedTo: req.auth!.userId } });
+      if (body.message) await tx.supportMessage.create({ data: { complaintId: c.id, authorId: req.auth!.userId, body: body.message, isInternal: body.internal } });
+      await audit(tx, { req, action: "complaint.update", entityType: "complaint", entityId: c.id, before: { status: c.status }, after: { status: body.status ?? c.status } });
+    });
+    if (body.message && !body.internal) await notify({ userId: c.reporterId, template: "COMPLAINT_REPLY", title: "Support replied", body: body.message.slice(0, 200) });
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.get(
+  "/settings",
+  requirePermission("dashboard:read"),
+  ah(async (_req, res) => {
+    const rows = await prisma.systemSetting.findMany({ orderBy: { key: "asc" } });
+    res.json({ items: rows.map((r) => ({ key: r.key, value: r.value, updatedAt: r.updatedAt })) });
+  }),
+);
+
+adminRouter.get(
+  "/audit-log",
+  requirePermission("settings:write"),
+  ah(async (_req, res) => {
+    const rows = await prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 100, include: { actor: { select: { name: true } } } });
+    res.json({ items: rows.map((r) => ({ id: String(r.id), action: r.action, entityType: r.entityType, entityId: r.entityId, actor: r.actor?.name ?? "System", ip: r.ip, createdAt: r.createdAt })) });
   }),
 );

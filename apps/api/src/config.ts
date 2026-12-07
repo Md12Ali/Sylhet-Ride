@@ -83,13 +83,16 @@ export const defaults = {
   matchRadiusMeters: 3000,
   locationMinIntervalMs: 5000,
   locationMinDistanceMeters: 30,
-  requiredDriverDocuments: [
-    "NID_FRONT",
-    "NID_BACK",
-    "DRIVING_LICENCE",
-    "VEHICLE_REGISTRATION",
-    "FITNESS_CERTIFICATE",
-    "TAX_TOKEN",
-    "ROUTE_PERMIT",
-  ],
 } as const;
+
+/** Personal documents (stored on the driver) — everything else belongs to the vehicle. */
+export const PERSONAL_DOCUMENT_TYPES = ["NID_FRONT", "NID_BACK", "DRIVING_LICENCE", "PROFILE_PHOTO"] as const;
+
+/**
+ * Documents a driver must have verified before going online, per vehicle type.
+ * Motorcycles have no fitness certificate or route permit in Bangladesh; CNGs and microbuses need both.
+ */
+export function requiredDocumentsFor(vehicleType: "CNG" | "MOTORCYCLE" | "NOAH" | "HIACE" | null | undefined): string[] {
+  const vehicle = ["VEHICLE_REGISTRATION", "TAX_TOKEN", ...(vehicleType === "MOTORCYCLE" ? [] : ["FITNESS_CERTIFICATE", "ROUTE_PERMIT"])];
+  return [...PERSONAL_DOCUMENT_TYPES, ...vehicle];
+}

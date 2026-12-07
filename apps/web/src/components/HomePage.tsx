@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { Place } from "@/lib/places";
 import type { DistrictHQ } from "@sylhet-ride/core";
@@ -14,6 +14,15 @@ export function HomePage({ demoMode = true }: { demoMode?: boolean }) {
   const { t, locale } = useI18n();
   const [destination, setDestination] = useState<RoutePoint | null>(null);
   const [vehicle, setVehicle] = useState<VehicleTypeCode | null>(null);
+
+  // "Ride here" from a saved place: /?to=lat,lng&label=Home#book
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const [lat, lng] = (q.get("to") ?? "").split(",").map(Number);
+    if (lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      setDestination({ lat, lng, label: (q.get("label") ?? "").slice(0, 60) || `${lat.toFixed(4)}, ${lng.toFixed(4)}` });
+    }
+  }, []);
 
   const pickDestination = (p: Place) => {
     setDestination({ lat: p.lat, lng: p.lng, label: locale === "bn" ? p.bn : p.en });

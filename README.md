@@ -11,7 +11,7 @@
 |---|---|
 | `packages/core` | Shared business logic: fares, commission, BD phone numbers, booking states, driver eligibility (unit-tested) |
 | `apps/api` | Node.js + Express + Prisma + PostgreSQL API with Socket.IO live updates |
-| `apps/web` | Customer website — Next.js 15, Tailwind CSS v4, English / বাংলা |
+| `apps/web` | Website — Next.js 15, Tailwind CSS v4, English / বাংলা: booking, ride tracking (`/rides/:id`), customer account (`/account`), driver dashboard (`/driver`), admin (`/admin`) |
 | `docs` | [Architecture](docs/ARCHITECTURE.md) · [Legal compliance gate](docs/LEGAL_COMPLIANCE.md) · [Roadmap](docs/ROADMAP.md) |
 
 ## Run it locally
@@ -45,6 +45,10 @@ Generate the secrets in `apps/api/.env`:
 openssl rand -base64 48   # JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, OTP_HMAC_SECRET (one each)
 openssl rand -base64 32   # FIELD_ENCRYPTION_KEY
 ```
+
+**Demo login on Render:** with `DEMO_MODE=true` and no SMS provider, the login page shows the 6-digit code on screen
+so the site can be tested. Admin accounts never get an on-screen code — theirs is printed to the API service's log on Render.
+Set `SEED_ADMIN_PHONE` on the API service to make your number the first super-admin.
 
 **Logging in during development:** with no SMS provider configured, the API prints the OTP to its console
 (development only) and tells the website that no SMS was sent.

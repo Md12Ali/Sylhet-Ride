@@ -252,6 +252,8 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
     });
     setBooking(b);
     setNidStep(null);
+    // Ride now → straight to live tracking (driver, PIN, SOS, payment). Pre-bookings stay here with a link.
+    if (!b.scheduledFor) window.location.href = `/rides/${b.id}`;
   };
 
   const findRide = async () => {
@@ -279,6 +281,11 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
         } catch {
           setError(err.message);
         }
+      } else if (err instanceof ApiError && err.code === "ACTIVE_BOOKING_EXISTS") {
+        // Take the customer to the ride they already have instead of a dead end.
+        const act = await api<{ booking: { id: string } | null }>("/api/bookings/active").catch(() => null);
+        if (act?.booking) window.location.href = `/rides/${act.booking.id}`;
+        else setError(err.message);
       } else setError(err instanceof ApiError ? err.message : t.common.error);
     } finally {
       setSubmitting(false);
@@ -522,6 +529,9 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
             ) : (
               <p>{t.status[booking.status] ?? booking.status}</p>
             )}
+            <a href={`/rides/${booking.id}`} className="mt-2 inline-block font-bold text-brand-800 underline">
+              {locale === "bn" ? "রাইড দেখুন →" : "View ride →"}
+            </a>
           </div>
         ) : (
           !nidStep && (

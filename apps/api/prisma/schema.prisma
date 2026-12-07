@@ -54,6 +54,7 @@ enum DocumentType {
   TAX_TOKEN
   ROUTE_PERMIT
   INSURANCE
+  RIDE_SHARING_ENLISTMENT // BRTA ride-sharing enlistment certificate
   OTHER
 }
 
@@ -286,6 +287,8 @@ model Vehicle {
   type               VehicleType       @default(CNG)
   seats              Int?
   colour             String?
+  model              String? // e.g. "Bajaj RE", "Toyota Noah"
+  year               Int? // manufacture year (BRTA ride-sharing age limits)
   isActive           Boolean           @default(true)
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
@@ -477,6 +480,7 @@ model Booking {
   cancelledBy        Actor?
   cancelReason       String?
   shareToken         String?        @unique // trip-sharing link token, revoked on completion
+  startPin           String?        @db.VarChar(4) // customer tells the driver this PIN; trip can't start without it
   version            Int            @default(0) // optimistic concurrency
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
@@ -784,4 +788,19 @@ model IdempotencyRecord {
 
   @@index([expiresAt])
   @@map("idempotency_records")
+}
+
+/**
+ * Private document storage (driver/vehicle documents). Kept in PostgreSQL so it works on hosts
+ * without persistent disks; files are small (client compresses photos) and only served to admins.
+ * Swap for private object storage (S3/R2) at scale — storageKey stays the same.
+ */
+model DocumentBlob {
+  storageKey String   @id
+  data       Bytes
+  mimeType   String
+  sizeBytes  Int
+  createdAt  DateTime @default(now())
+
+  @@map("document_blobs")
 }

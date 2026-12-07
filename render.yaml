@@ -19,6 +19,8 @@ services:
       - { key: JWT_REFRESH_SECRET, generateValue: true }
       - { key: OTP_HMAC_SECRET, generateValue: true }
       - { key: FIELD_ENCRYPTION_KEY, sync: false }
+      # Your own mobile number (01XXXXXXXXX): the seed makes it the first super-admin on start-up.
+      - { key: SEED_ADMIN_PHONE, sync: false }
   - type: web
     name: sylhet-ride
     runtime: node

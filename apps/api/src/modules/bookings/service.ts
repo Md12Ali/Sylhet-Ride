@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import type { Booking, BookingStatus as DbStatus, PaymentMethod, Prisma, VehicleType } from "@prisma/client";
 import {
   ACTIVE_STATUSES,
@@ -13,7 +14,7 @@ import {
   type Actor,
   type BookingStatus,
 } from "@sylhet-ride/core";
-import { availablePaymentMethods, config, defaults } from "../../config.js";
+import { availablePaymentMethods, config, defaults, requiredDocumentsFor } from "../../config.js";
 import { prisma, type Tx } from "../../lib/prisma.js";
 import { bookingCode, randomToken } from "../../lib/crypto.js";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../../lib/errors.js";
@@ -88,6 +89,7 @@ export async function createBooking(userId: string, input: CreateBookingInput) {
       const b = await tx.booking.create({
         data: {
           code: bookingCode(),
+          startPin: String(randomInt(0, 10_000)).padStart(4, "0"),
           customerId,
           operatingAreaId: estimate.fareConfiguration.operatingAreaId,
           fareEstimateId: estimate.id,
@@ -183,7 +185,7 @@ export function isDriverEligible(d: DriverWithDocs, opts: { ignoreOnline: boolea
     status: d.status,
     isOnline: opts.ignoreOnline ? true : d.isOnline,
     documents: docs,
-    requiredDocumentTypes: defaults.requiredDriverDocuments,
+    requiredDocumentTypes: requiredDocumentsFor(vehicle?.type),
     hasActiveTrip: opts.hasActiveTrip ?? false,
   });
   return result.eligible && Boolean(vehicle);
@@ -283,6 +285,8 @@ export async function changeStatus(params: {
   actor: Actor;
   actorUserId: string | null;
   reason?: string;
+  /** Trip PIN the customer gives the driver; required for a driver to start the trip. */
+  pin?: string;
 }) {
   const booking = await prisma.booking.findUnique({ where: { id: params.bookingId }, include: { customer: true, driver: true, payment: true } });
   if (!booking) throw notFound("Booking");
@@ -296,6 +300,10 @@ export async function changeStatus(params: {
     throw conflict("INVALID_STATUS_CHANGE", `A ride that is ${from.replaceAll("_", " ").toLowerCase()} cannot be changed to ${params.to.replaceAll("_", " ").toLowerCase()}.`);
   }
   if (params.to === "CANCELLED" && !params.reason) throw badRequest("REASON_REQUIRED", "Please give a reason for cancelling.");
+  // Like Pathao/Uber PIN verification: the right passenger is in the right vehicle.
+  if (params.to === "TRIP_STARTED" && params.actor === "DRIVER" && booking.startPin && params.pin !== booking.startPin) {
+    throw badRequest("WRONG_PIN", "Ask the passenger for their 4-digit trip PIN.");
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     const stamp = STATUS_TIMESTAMP[params.to];
@@ -335,7 +343,9 @@ export async function changeStatus(params: {
   });
 
   const view = await bookingViewForCustomer(updated.id);
-  emitToBooking(updated.id, "booking:update", view);
+  // The booking room includes the driver, who must never see the trip PIN.
+  const { startPin: _pin, ...roomView } = view;
+  emitToBooking(updated.id, "booking:update", roomView);
   emitToUser(booking.customer.userId, "booking:update", view);
   if (booking.driver) emitToUser(booking.driver.userId, "booking:update", { id: updated.id, status: updated.status });
   if (updated.status === "TRIP_COMPLETED" || updated.status === "CANCELLED") closeBookingRoom(updated.id); // stop location sharing
@@ -465,7 +475,12 @@ export async function postTripLedger(tx: Tx, bookingId: string) {
 export async function bookingViewForCustomer(bookingId: string) {
   const b = await prisma.booking.findUniqueOrThrow({
     where: { id: bookingId },
-    include: { driver: { include: { user: { select: { name: true } } } }, vehicle: { select: { registrationNumber: true, colour: true } }, payment: { select: { status: true, method: true, amountPoisha: true } } },
+    include: {
+      driver: { include: { user: { select: { name: true, phone: true } } } },
+      vehicle: { select: { registrationNumber: true, colour: true, model: true, type: true } },
+      payment: { select: { status: true, method: true, amountPoisha: true } },
+      reviews: { where: { authorRole: "CUSTOMER" }, select: { rating: true } },
+    },
   });
   const sharing = ["DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "TRIP_STARTED"].includes(b.status);
   return {
@@ -484,11 +499,24 @@ export async function bookingViewForCustomer(bookingId: string) {
     estimatedFarePoisha: b.estimatedFarePoisha,
     finalFarePoisha: b.finalFarePoisha,
     createdAt: b.createdAt,
+    acceptedAt: b.acceptedAt,
+    arrivedAt: b.arrivedAt,
+    startedAt: b.startedAt,
+    completedAt: b.completedAt,
+    cancelledAt: b.cancelledAt,
+    cancelledBy: b.cancelledBy,
+    cancelReason: b.cancelReason,
     requestExpiresAt: b.requestExpiresAt,
+    // Shown to the customer until the trip starts, so they can give it to the driver.
+    startPin: ["DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "SEARCHING", "DRIVER_ASSIGNED"].includes(b.status) ? b.startPin : null,
+    myRating: b.reviews[0]?.rating ?? null,
     driver: b.driver
       ? {
           name: b.driver.user.name,
           ratingAvg: b.driver.ratingAvg,
+          ratingCount: b.driver.ratingCount,
+          // Phone only while the ride is live (Bangladesh apps let rider and driver call each other).
+          phone: sharing ? b.driver.user.phone : null,
           vehicle: b.vehicle,
           location: sharing && b.driver.lastLat != null ? { lat: b.driver.lastLat, lng: b.driver.lastLng, updatedAt: b.driver.lastLocationAt } : null,
         }
@@ -500,9 +528,10 @@ export async function bookingViewForCustomer(bookingId: string) {
 export async function bookingViewForDriver(bookingId: string, driverUserId: string) {
   const b = await prisma.booking.findUniqueOrThrow({
     where: { id: bookingId },
-    include: { customer: { include: { user: { select: { name: true } } } }, driver: true },
+    include: { customer: { include: { user: { select: { name: true, phone: true } } } }, driver: true },
   });
   if (b.driver?.userId !== driverUserId) throw notFound("Booking");
+  const live = ["DRIVER_ACCEPTED", "DRIVER_ARRIVING", "DRIVER_ARRIVED", "TRIP_STARTED"].includes(b.status);
   return {
     id: b.id,
     code: b.code,
@@ -517,7 +546,9 @@ export async function bookingViewForDriver(bookingId: string, driverUserId: stri
     dropoff: { lat: b.dropoffLat, lng: b.dropoffLng, address: b.dropoffAddress },
     estimatedFarePoisha: b.estimatedFarePoisha,
     finalFarePoisha: b.finalFarePoisha,
-    customer: { firstName: b.customer.user.name?.split(" ")[0] ?? "Customer" },
+    customer: { firstName: b.customer.user.name?.split(" ")[0] ?? "Customer", phone: live ? b.customer.user.phone : null },
+    payment: await prisma.payment.findUnique({ where: { bookingId: b.id }, select: { status: true, amountPoisha: true } }),
+    pinRequired: Boolean(b.startPin),
     navigationUrl: `https://www.google.com/maps/dir/?api=1&destination=${b.status === "TRIP_STARTED" ? `${b.dropoffLat},${b.dropoffLng}` : `${b.pickupLat},${b.pickupLng}`}`,
   };
 }
