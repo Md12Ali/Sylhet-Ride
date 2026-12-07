@@ -1,0 +1,22 @@
+{
+  "name": "Sylhet Ride",
+  "short_name": "Sylhet Ride",
+  "description": "Book CNG, motorcycle, Noah and Hiace rides across Sylhet.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#052e1c",
+  "theme_color": "#052e1c",
+  "lang": "bn",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Book a ride", "url": "/#book" },
+    { "name": "My rides", "url": "/account" },
+    { "name": "Driver", "url": "/driver" }
+  ]
+}

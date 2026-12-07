@@ -49,7 +49,7 @@ driversRouter.get(
       canGoOnline: isDriverEligible(d, { ignoreOnline: true }),
       requiredDocuments: requiredDocumentsFor(vehicle?.type),
       documents: [...d.documents, ...d.vehicles.flatMap((v) => v.documents)].map((doc) => ({ id: doc.id, type: doc.type, reviewStatus: doc.reviewStatus, reviewNote: doc.reviewNote, expiresAt: doc.expiresAt, uploadedAt: doc.uploadedAt })),
-      vehicle: vehicle ? { id: vehicle.id, type: vehicle.type, registrationNumber: vehicle.registrationNumber, model: vehicle.model, year: vehicle.year, colour: vehicle.colour, seats: vehicle.seats } : null,
+      vehicle: vehicle ? { id: vehicle.id, type: vehicle.type, registrationNumber: vehicle.registrationNumber, model: vehicle.modelName, year: vehicle.year, colour: vehicle.colour, seats: vehicle.seats } : null,
       lastReview,
     });
   }),
@@ -101,7 +101,7 @@ driversRouter.put(
           ...(body.licenceNumber ? { licenceNumberEnc: encryptField(body.licenceNumber), licenceLast4: last4(body.licenceNumber) || body.licenceNumber.slice(-4) } : {}),
         },
       });
-      const v = { type: body.vehicle.type, registrationNumber: reg, model: body.vehicle.model, year: body.vehicle.year, colour: body.vehicle.colour, seats: body.vehicle.seats };
+      const v = { type: body.vehicle.type, registrationNumber: reg, modelName: body.vehicle.model, year: body.vehicle.year, colour: body.vehicle.colour, seats: body.vehicle.seats };
       const current = d.vehicles[0];
       if (current) await tx.vehicle.update({ where: { id: current.id }, data: v });
       else await tx.vehicle.create({ data: { ...v, driverId: d.id } });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { VEHICLES, VEHICLE_TYPES, type DistrictHQ } from "@sylhet-ride/core";
 import type { VehicleTypeCode } from "@/lib/api";
@@ -224,8 +224,20 @@ export function Faq() {
 }
 
 export function AboutContact() {
-  const { t } = useI18n();
-  const rows = [t.contact.phone, t.contact.email, t.contact.address];
+  const { t, num } = useI18n();
+  // Support contact comes from the admin settings, so staff can change it without a code change.
+  const [support, setSupport] = useState<{ phone?: string | null; email?: string | null } | null>(null);
+  useEffect(() => {
+    fetch("/api/public/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c: { support?: { phone?: string | null; email?: string | null } | null } | null) => setSupport(c?.support ?? null))
+      .catch(() => undefined);
+  }, []);
+  const rows: [string, string | null, string | null][] = [
+    [t.contact.phone, support?.phone ? num(support.phone) : null, support?.phone ? `tel:${support.phone}` : null],
+    [t.contact.email, support?.email ?? null, support?.email ? `mailto:${support.email}` : null],
+    [t.contact.address, null, null],
+  ];
   return (
     <section className="py-20 sm:py-24">
       <div className="mx-auto grid max-w-6xl gap-6 px-4 sm:px-6 lg:grid-cols-2">
@@ -236,13 +248,20 @@ export function AboutContact() {
         <div id="contact" className="scroll-mt-24 rounded-[var(--radius-card)] bg-white p-8 shadow-[var(--shadow-card)] ring-1 ring-black/5">
           <h2 className="text-2xl font-extrabold text-charcoal">{t.contact.title}</h2>
           <dl className="mt-5 divide-y divide-line">
-            {rows.map((r) => (
-              <div key={r} className="flex justify-between py-3">
-                <dt className="font-medium text-ink">{r}</dt>
-                {/* PLACEHOLDER — real contact details have not been supplied yet */}
-                <dd className="rounded-full bg-surface px-3 py-0.5 text-sm text-muted">{t.contact.placeholder}</dd>
+            {rows.map(([label, value, href]) => (
+              <div key={label} className="flex justify-between gap-4 py-3">
+                <dt className="font-medium text-ink">{label}</dt>
+                {value && href ? (
+                  <dd><a href={href} className="font-semibold text-brand-700">{value}</a></dd>
+                ) : (
+                  <dd className="rounded-full bg-surface px-3 py-0.5 text-sm text-muted">{t.contact.placeholder}</dd>
+                )}
               </div>
             ))}
+            <div className="flex justify-between gap-4 py-3">
+              <dt className="font-medium text-ink">{t.contact.emergency}</dt>
+              <dd><a href="tel:999" className="font-extrabold text-red-700">{num("999")}</a></dd>
+            </div>
           </dl>
         </div>
       </div>

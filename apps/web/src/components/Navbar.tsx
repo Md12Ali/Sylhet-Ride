@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { Logo } from "./Logo";
+import { InstallButton } from "./Pwa";
 import { homeForRole, rememberedRole, type Role } from "@/lib/api";
 
 export function Navbar() {
@@ -88,6 +89,7 @@ export function Navbar() {
           <a href={accountHref} className="block rounded-xl bg-brand-800 px-4 py-3 text-center font-semibold text-white">
             {role ? accountLabel : `${t.nav.login} / ${t.nav.register}`}
           </a>
+          <InstallButton className="mt-2 block w-full rounded-xl bg-emerald-accent px-4 py-3 text-center font-semibold text-brand-950" />
           {!role && (
             <a href="/login?role=driver" className="mt-2 block rounded-xl border border-line px-4 py-3 text-center font-semibold text-brand-800">
               {locale === "bn" ? "চালক হিসেবে যোগ দিন" : "Drive with Sylhet Ride"}

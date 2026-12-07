@@ -477,7 +477,7 @@ export async function bookingViewForCustomer(bookingId: string) {
     where: { id: bookingId },
     include: {
       driver: { include: { user: { select: { name: true, phone: true } } } },
-      vehicle: { select: { registrationNumber: true, colour: true, model: true, type: true } },
+      vehicle: { select: { registrationNumber: true, colour: true, modelName: true, type: true } },
       payment: { select: { status: true, method: true, amountPoisha: true } },
       reviews: { where: { authorRole: "CUSTOMER" }, select: { rating: true } },
     },
@@ -517,7 +517,7 @@ export async function bookingViewForCustomer(bookingId: string) {
           ratingCount: b.driver.ratingCount,
           // Phone only while the ride is live (Bangladesh apps let rider and driver call each other).
           phone: sharing ? b.driver.user.phone : null,
-          vehicle: b.vehicle,
+          vehicle: b.vehicle ? { registrationNumber: b.vehicle.registrationNumber, colour: b.vehicle.colour, model: b.vehicle.modelName, type: b.vehicle.type } : null,
           location: sharing && b.driver.lastLat != null ? { lat: b.driver.lastLat, lng: b.driver.lastLng, updatedAt: b.driver.lastLocationAt } : null,
         }
       : null,

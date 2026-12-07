@@ -329,6 +329,27 @@ interface Offer {
   paymentMethod: string;
   pickupDistanceMeters: number;
   tripDistanceMeters: number;
+  requestExpiresAt: string;
+}
+
+/** Short two-tone alert for a new ride request (works once the driver has tapped the page). */
+function beep() {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [880, 1320].forEach((f, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = f;
+      g.gain.value = 0.15;
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + i * 0.22);
+      o.stop(ctx.currentTime + i * 0.22 + 0.18);
+    });
+    setTimeout(() => ctx.close().catch(() => undefined), 800);
+  } catch {
+    /* no audio */
+  }
 }
 interface Earnings { balancePoisha: number; trips: number; grossPoisha: number; commissionPoisha: number; earningsPoisha: number }
 interface MyRide { id: string; code: string; status: string; pickupAddress: string | null; dropoffAddress: string | null; finalFarePoisha: number | null; estimatedFarePoisha: number; paymentMethod: string; createdAt: string }
@@ -344,6 +365,11 @@ function Dashboard({ me, reload }: { me: DriverMe; reload: () => Promise<void> }
   const [earnings, setEarnings] = useState<Earnings | null>(null);
   const [rides, setRides] = useState<MyRide[]>([]);
   const seen = useRef(new Set<string>());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const h = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(h);
+  }, []);
 
   const fail = useCallback((err: unknown) => setError(err instanceof ApiError ? err.message : t.common.error), [t.common.error]);
 
@@ -363,7 +389,10 @@ function Dashboard({ me, reload }: { me: DriverMe; reload: () => Promise<void> }
       if (!act.ride && online) {
         const r = await api<{ items: Offer[] }>("/api/driver/offers");
         const fresh = r.items.filter((o) => !seen.current.has(o.id));
-        if (fresh.length) navigator.vibrate?.([200, 100, 200]);
+        if (fresh.length) {
+          navigator.vibrate?.([200, 100, 200]);
+          beep();
+        }
         fresh.forEach((o) => seen.current.add(o.id));
         setOffers(r.items);
       } else setOffers([]);
@@ -465,7 +494,7 @@ function Dashboard({ me, reload }: { me: DriverMe; reload: () => Promise<void> }
               <p className="mt-3 text-sm text-muted">{a.driver.noOffers}</p>
             ) : (
               <ul className="mt-3 space-y-3">
-                {offers.map((o) => (
+                {offers.filter((o) => new Date(o.requestExpiresAt).getTime() > now).map((o) => (
                   <li key={o.id} className="rounded-2xl border-2 border-emerald-accent/40 p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 text-sm">
@@ -477,7 +506,12 @@ function Dashboard({ me, reload }: { me: DriverMe; reload: () => Promise<void> }
                       </div>
                       <p className="shrink-0 text-xl font-extrabold text-brand-900">{formatBDT(o.estimatedFarePoisha, locale)}</p>
                     </div>
-                    <button type="button" onClick={() => accept(o.id)} className={`${btnPrimary} mt-3 w-full`}>{a.driver.accept}</button>
+                    <button type="button" onClick={() => accept(o.id)} className={`${btnPrimary} mt-3 w-full`}>
+                      {a.driver.accept} · {(() => {
+                        const left = Math.max(0, Math.round((new Date(o.requestExpiresAt).getTime() - now) / 1000));
+                        return `${num(Math.floor(left / 60))}:${num(String(left % 60).padStart(2, "0"))}`;
+                      })()}
+                    </button>
                   </li>
                 ))}
               </ul>

@@ -225,6 +225,11 @@ export function RideTracker({ id, paymentResult }: { id: string; paymentResult: 
               <p className="text-sm text-muted">{ride.cancelReason}</p>
             </Card>
           )}
+          {ride.status === "TRIP_COMPLETED" && (
+            <a href={`/rides/${ride.id}/receipt`} className={`${btnSecondary} block text-center`}>
+              {locale === "bn" ? "রসিদ দেখুন / PDF" : "View receipt / PDF"}
+            </a>
+          )}
           {["TRIP_COMPLETED", "CANCELLED"].includes(ride.status) && (
             <a href={`/account?tab=support&ref=${ride.code}`} className="block text-center text-sm font-semibold text-brand-700">
               {a.ride.report} →

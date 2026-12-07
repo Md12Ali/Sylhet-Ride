@@ -2,8 +2,30 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { api } from "@/lib/api";
+import { api, rememberedRole, restoreSession } from "@/lib/api";
 import { CITY_PLACES, INTERCITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
+
+interface MyPlace { label: string; lat: number; lng: number; saved?: boolean }
+const RECENT_KEY = "sr_recent_places";
+
+function readRecent(): MyPlace[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as MyPlace[];
+    return Array.isArray(v) ? v.filter((p) => typeof p.lat === "number" && typeof p.lng === "number" && typeof p.label === "string").slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Remembers the last few places picked on this device (like Uber's recent destinations). */
+function rememberRecent(p: MyPlace) {
+  try {
+    const next = [{ label: p.label, lat: p.lat, lng: p.lng }, ...readRecent().filter((r) => Math.abs(r.lat - p.lat) > 1e-4 || Math.abs(r.lng - p.lng) > 1e-4)].slice(0, 6);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 export interface PlaceHit {
   id: string;
@@ -39,6 +61,27 @@ export function PlaceSearch(props: {
   const [note, setNote] = useState<string | null>(null);
   const [active, setActive] = useState(-1);
   const boxRef = useRef<HTMLDivElement>(null);
+  const [mine, setMine] = useState<MyPlace[]>([]);
+  const loadedMine = useRef(false);
+
+  // Saved places (logged-in customers) + recent picks on this device, loaded the first time the list opens.
+  useEffect(() => {
+    if (!open || loadedMine.current) return;
+    loadedMine.current = true;
+    const recent = readRecent();
+    setMine(recent);
+    if (rememberedRole() === "CUSTOMER") {
+      restoreSession()
+        .then((ok) => (ok ? api<{ items: { label: string; lat: number; lng: number }[] }>("/api/customers/me/places") : null))
+        .then((r) => r && setMine([...r.items.map((p) => ({ ...p, saved: true })), ...recent]))
+        .catch(() => undefined);
+    }
+  }, [open]);
+
+  const select = (p: { lat: number; lng: number; label: string }) => {
+    rememberRecent(p);
+    props.onSelect(p);
+  };
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
@@ -77,12 +120,12 @@ export function PlaceSearch(props: {
   }, [q, locale, scope, t.places]);
 
   const pickHit = (h: PlaceHit) => {
-    props.onSelect({ lat: h.lat, lng: h.lng, label: h.context ? `${h.name}, ${h.context.split(",")[0]}` : h.name });
+    select({ lat: h.lat, lng: h.lng, label: h.context ? `${h.name}, ${h.context.split(",")[0]}` : h.name });
     setQ("");
     setOpen(false);
   };
   const pickPlace = (p: Place) => {
-    props.onSelect({ lat: p.lat, lng: p.lng, label: locale === "bn" ? p.bn : p.en });
+    select({ lat: p.lat, lng: p.lng, label: locale === "bn" ? p.bn : p.en });
     setOpen(false);
   };
 
@@ -145,6 +188,17 @@ export function PlaceSearch(props: {
           )}
           {showQuick ? (
             <>
+              {mine.length > 0 && (
+                <div className="py-1">
+                  <p className="px-3 pt-1 pb-1 text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{locale === "bn" ? "আপনার জায়গা" : "Your places"}</p>
+                  {mine.map((m, i) => (
+                    <button key={`${m.label}-${i}`} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { select({ lat: m.lat, lng: m.lng, label: m.label }); setOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-mint">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface text-brand-700" aria-hidden>{m.saved ? "★" : "↺"}</span>
+                      <span className="truncate text-sm font-semibold text-charcoal">{m.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {scope === "bd" && (
                 <div className="py-1">
                   <p className="px-3 pt-1 pb-1.5 text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{t.vehicles.popularIntercity}</p>

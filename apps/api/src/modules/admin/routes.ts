@@ -372,7 +372,7 @@ adminRouter.get(
       ratingCount: d.ratingCount,
       trips,
       balancePoisha: d.balance?.balancePoisha ?? 0,
-      vehicle: vehicle ? { registrationNumber: vehicle.registrationNumber, type: vehicle.type, model: vehicle.model, year: vehicle.year, colour: vehicle.colour, seats: vehicle.seats } : null,
+      vehicle: vehicle ? { registrationNumber: vehicle.registrationNumber, type: vehicle.type, model: vehicle.modelName, year: vehicle.year, colour: vehicle.colour, seats: vehicle.seats } : null,
       requiredDocuments: requiredDocumentsFor(vehicle?.type),
       documents: [...d.documents.map(doc("driver")), ...(vehicle?.documents ?? []).map(doc("vehicle"))],
       history: d.verificationRecords,

@@ -118,7 +118,7 @@ const en = {
     title: "About Sylhet Ride",
     body: "Sylhet Ride is a technology platform that connects passengers with CNG auto-rickshaw drivers in Sylhet. Our aim is simple: make booking a CNG easy, fair and transparent for passengers and drivers alike.",
   },
-  contact: { title: "Contact us", phone: "Phone", email: "Email", address: "Office", placeholder: "To be added" },
+  contact: { title: "Contact us", phone: "Phone", email: "Email", address: "Office", placeholder: "To be added", emergency: "Emergency (police, fire, ambulance)" },
   footer: { rights: "All rights reserved.", terms: "Terms & Conditions", privacy: "Privacy Policy", cancellation: "Cancellation Policy", placeholderNote: "Contact details, company registration and social media links will be added once confirmed." },
   login: {
     title: "Log in or register",
@@ -315,7 +315,7 @@ const bn: Dictionary = {
     title: "সিলেট রাইড সম্পর্কে",
     body: "সিলেট রাইড একটি প্রযুক্তি প্ল্যাটফর্ম যা সিলেটে যাত্রীদের সাথে সিএনজি অটোরিকশা চালকদের যুক্ত করে। আমাদের লক্ষ্য সহজ: যাত্রী ও চালক দুজনের জন্যই সিএনজি বুকিং সহজ, ন্যায্য ও স্বচ্ছ করা।",
   },
-  contact: { title: "যোগাযোগ করুন", phone: "ফোন", email: "ইমেইল", address: "অফিস", placeholder: "শীঘ্রই যোগ করা হবে" },
+  contact: { title: "যোগাযোগ করুন", phone: "ফোন", email: "ইমেইল", address: "অফিস", placeholder: "শীঘ্রই যোগ করা হবে", emergency: "জরুরি সেবা (পুলিশ, ফায়ার, অ্যাম্বুলেন্স)" },
   footer: { rights: "সর্বস্বত্ব সংরক্ষিত।", terms: "শর্তাবলি", privacy: "গোপনীয়তা নীতি", cancellation: "বাতিলের নীতি", placeholderNote: "যোগাযোগের তথ্য, কোম্পানি নিবন্ধন ও সোশ্যাল মিডিয়া লিংক নিশ্চিত হওয়ার পর যোগ করা হবে।" },
   login: {
     title: "লগ ইন বা নিবন্ধন",

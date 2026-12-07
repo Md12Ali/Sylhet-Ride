@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "@/i18n/app-dictionary";
 import { api, homeForRole, logout, rememberRole, restoreSession, type Role, type SessionUser } from "@/lib/api";
 import { Logo } from "./Logo";
+import { InstallButton } from "./Pwa";
 
 /**
  * Restores the session from the refresh cookie and loads the signed-in user.
@@ -57,6 +58,7 @@ export function AppShell({ user, children, wide }: { user: SessionUser | null; c
             <Logo label={t.brand} />
           </a>
           <div className="flex items-center gap-1 sm:gap-2">
+            <InstallButton />
             {links.map((l) => (
               <a key={l.href} href={l.href} className="hidden rounded-full px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface sm:inline-block">
                 {l.label}

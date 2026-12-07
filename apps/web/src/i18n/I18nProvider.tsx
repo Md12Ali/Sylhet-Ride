@@ -14,7 +14,8 @@ interface I18nValue {
 
 const I18nContext = createContext<I18nValue | null>(null);
 
-export function I18nProvider({ children, initialLocale = "en" }: { children: ReactNode; initialLocale?: Locale }) {
+/** Bangla first: most passengers and drivers in Sylhet read Bangla. English is one tap away. */
+export function I18nProvider({ children, initialLocale = "bn" }: { children: ReactNode; initialLocale?: Locale }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
   useEffect(() => {
