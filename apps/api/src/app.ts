@@ -14,6 +14,7 @@ import { paymentsRouter } from "./modules/payments/routes.js";
 import { adminRouter } from "./modules/admin/routes.js";
 import { publicRouter } from "./modules/public/routes.js";
 import { placesRouter } from "./modules/places/routes.js";
+import { customersRouter } from "./modules/customers/routes.js";
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
   app.use("/api/public", publicRouter);
   app.use("/api/places", placesRouter);
   app.use("/api/fares", faresRouter);
+  app.use("/api/customers", customersRouter);
   app.use("/api/bookings", bookingsRouter);
   app.use("/api/driver", driversRouter);
   app.use("/api/payments", paymentsRouter);

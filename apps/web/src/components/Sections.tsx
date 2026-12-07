@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { CITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
+import { VEHICLES, VEHICLE_TYPES, type DistrictHQ } from "@sylhet-ride/core";
+import type { VehicleTypeCode } from "@/lib/api";
+import { CITY_PLACES, INTERCITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
+import { VehicleIcon } from "./VehicleIcon";
 import { LogoMark } from "./Logo";
 
 function SectionHead({ eyebrow, title, subtitle, light }: { eyebrow?: string; title: string; subtitle?: string; light?: boolean }) {
@@ -110,6 +113,42 @@ export function Safety() {
           ))}
         </div>
         <p className="mt-8 max-w-3xl rounded-2xl border border-tea/30 bg-tea/10 p-4 text-sm text-white/85">{t.safety.note}</p>
+      </div>
+    </section>
+  );
+}
+
+export function Vehicles({ onIntercity }: { onIntercity: (d: DistrictHQ) => void }) {
+  const { t, locale, num } = useI18n();
+  return (
+    <section className="bg-white py-20 sm:py-24">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <SectionHead title={t.vehicles.sectionTitle} subtitle={t.vehicles.sectionSubtitle} />
+        <div className="mt-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {VEHICLE_TYPES.map((v) => {
+            const info = VEHICLES[v];
+            const far = info.coverage === "NATIONWIDE";
+            return (
+              <div key={v} className={`rounded-[var(--radius-card)] p-5 ring-1 ${far ? "bg-brand-900 text-white ring-white/10" : "bg-surface text-charcoal ring-black/5"}`}>
+                <span className={far ? "text-tea" : "text-brand-700"}><VehicleIcon type={v as VehicleTypeCode} size={64} /></span>
+                <h3 className="mt-3 text-xl font-extrabold">{locale === "bn" ? info.bn : info.en}</h3>
+                <p className={`text-sm ${far ? "text-white/70" : "text-muted"}`}>{num(info.seats)} {info.seats === 1 ? t.vehicles.seat : t.vehicles.seats}</p>
+                <p className={`mt-3 text-sm ${far ? "text-white/85" : "text-ink"}`}>{locale === "bn" ? info.descriptionBn : info.descriptionEn}</p>
+                <p className={`mt-3 inline-block rounded-full px-2.5 py-1 text-xs font-bold ${far ? "bg-tea text-brand-950" : "bg-mint text-brand-900"}`}>{far ? t.vehicles.nationwide : t.vehicles.district}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        <h3 className="mt-12 text-sm font-bold tracking-wide text-brand-700 uppercase">{t.vehicles.popularIntercity}</h3>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {INTERCITY_PLACES.map((d) => (
+            <button key={d.id} type="button" onClick={() => onIntercity(d)} className="rounded-full bg-surface px-4 py-2 text-sm font-semibold text-ink ring-1 ring-black/5 hover:bg-mint hover:text-brand-900">
+              {locale === "bn" ? `সিলেট → ${d.bn}` : `Sylhet → ${d.en}`}
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 text-sm text-muted">{t.vehicles.allDistricts}</p>
       </div>
     </section>
   );

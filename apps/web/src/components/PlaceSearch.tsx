@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { api } from "@/lib/api";
-import { CITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
+import { CITY_PLACES, INTERCITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
 
 export interface PlaceHit {
   id: string;
@@ -19,7 +19,14 @@ export interface PlaceHit {
  * Search any place in Sylhet District: built-in upazilas/unions/landmarks plus live
  * OpenStreetMap results (villages, bazaars, mosques, schools…) from the API.
  */
-export function PlaceSearch(props: { id: string; placeholder: string; onSelect: (p: { lat: number; lng: number; label: string }) => void }) {
+export function PlaceSearch(props: {
+  id: string;
+  placeholder: string;
+  onSelect: (p: { lat: number; lng: number; label: string }) => void;
+  /** "bd" = anywhere in Bangladesh (Noah / Hiace destinations). */
+  scope?: "sylhet" | "bd";
+}) {
+  const scope = props.scope ?? "sylhet";
   const { t, locale } = useI18n();
   const listId = useId();
   const [q, setQ] = useState("");
@@ -50,7 +57,7 @@ export function PlaceSearch(props: { id: string; placeholder: string; onSelect: 
     setLoading(true);
     const h = setTimeout(async () => {
       try {
-        const r = await api<{ results: PlaceHit[]; osmAvailable: boolean }>(`/api/places/search?q=${encodeURIComponent(q.trim())}&lang=${locale}`, { auth: false });
+        const r = await api<{ results: PlaceHit[]; osmAvailable: boolean }>(`/api/places/search?q=${encodeURIComponent(q.trim())}&lang=${locale}&scope=${scope}`, { auth: false });
         if (cancelled) return;
         setHits(r.results);
         setNote(r.results.length === 0 ? t.places.noResults : r.osmAvailable ? null : t.places.limited);
@@ -64,7 +71,7 @@ export function PlaceSearch(props: { id: string; placeholder: string; onSelect: 
       cancelled = true;
       clearTimeout(h);
     };
-  }, [q, locale, t.places]);
+  }, [q, locale, scope, t.places]);
 
   const pickHit = (h: PlaceHit) => {
     props.onSelect({ lat: h.lat, lng: h.lng, label: h.context ? `${h.name}, ${h.context.split(",")[0]}` : h.name });
@@ -118,10 +125,22 @@ export function PlaceSearch(props: { id: string; placeholder: string; onSelect: 
         <div id={listId} role="listbox" className="absolute top-full right-0 -left-10 z-[600] mt-3 max-h-80 overflow-y-auto rounded-2xl bg-white p-2 shadow-[var(--shadow-lift)] ring-1 ring-black/10">
           {showQuick ? (
             <>
+              {scope === "bd" && (
+                <div className="py-1">
+                  <p className="px-3 pt-1 pb-1.5 text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{t.vehicles.popularIntercity}</p>
+                  <div className="flex flex-wrap gap-1.5 px-2">
+                    {INTERCITY_PLACES.map((d) => (
+                      <button key={d.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { props.onSelect({ lat: d.lat, lng: d.lng, label: locale === "bn" ? d.bn : d.en }); setOpen(false); }} className="rounded-full bg-mint px-3 py-1.5 text-sm font-semibold text-brand-900 hover:brightness-95">
+                        {locale === "bn" ? d.bn : d.en}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <QuickGroup title={t.places.city} items={CITY_PLACES} name={name} onPick={pickPlace} />
               <QuickGroup title={t.places.tourist} items={TOURIST_PLACES} name={name} onPick={pickPlace} />
               <QuickGroup title={t.places.upazilas} items={UPAZILAS} name={name} onPick={pickPlace} />
-              <p className="px-3 pt-2 pb-1 text-xs text-muted">{t.places.typeHint}</p>
+              <p className="px-3 pt-2 pb-1 text-xs text-muted">{scope === "bd" ? t.vehicles.allDistricts : t.places.typeHint}</p>
             </>
           ) : (
             <>

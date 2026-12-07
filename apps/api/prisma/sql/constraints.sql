@@ -13,9 +13,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS bookings_one_active_per_driver
   WHERE "driverId" IS NOT NULL
     AND status IN ('DRIVER_ASSIGNED','DRIVER_ACCEPTED','DRIVER_ARRIVING','DRIVER_ARRIVED','TRIP_STARTED');
 
--- Only one fare configuration may be active per operating area (NULL area = city-wide default).
-CREATE UNIQUE INDEX IF NOT EXISTS fare_config_one_active_per_area
-  ON fare_configurations (COALESCE("operatingAreaId", '00000000-0000-0000-0000-000000000000'::uuid))
+-- Only one fare configuration may be active per operating area AND vehicle type (NULL area = default).
+DROP INDEX IF EXISTS fare_config_one_active_per_area; -- older version without vehicle type
+CREATE UNIQUE INDEX IF NOT EXISTS fare_config_one_active_per_area_vehicle
+  ON fare_configurations (COALESCE("operatingAreaId", '00000000-0000-0000-0000-000000000000'::uuid), "vehicleType")
   WHERE "isActive";
 
 DO $$ BEGIN

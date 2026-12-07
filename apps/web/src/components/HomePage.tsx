@@ -3,17 +3,25 @@
 import { useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { Place } from "@/lib/places";
+import type { DistrictHQ } from "@sylhet-ride/core";
+import type { VehicleTypeCode } from "@/lib/api";
 import { BookingCard, type RoutePoint } from "./BookingCard";
 import { Navbar } from "./Navbar";
-import { AboutContact, Benefits, Destinations, Faq, HowItWorks, Safety } from "./Sections";
+import { AboutContact, Benefits, Destinations, Faq, HowItWorks, Safety, Vehicles } from "./Sections";
 import { Footer } from "./Footer";
 
 export function HomePage({ demoMode = true }: { demoMode?: boolean }) {
   const { t, locale } = useI18n();
   const [destination, setDestination] = useState<RoutePoint | null>(null);
+  const [vehicle, setVehicle] = useState<VehicleTypeCode | null>(null);
 
   const pickDestination = (p: Place) => {
     setDestination({ lat: p.lat, lng: p.lng, label: locale === "bn" ? p.bn : p.en });
+    document.getElementById("book")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const pickIntercity = (d: DistrictHQ) => {
+    setVehicle("NOAH");
+    setDestination({ lat: d.lat, lng: d.lng, label: locale === "bn" ? d.bn : d.en });
     document.getElementById("book")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -54,10 +62,11 @@ export function HomePage({ demoMode = true }: { demoMode?: boolean }) {
               <div aria-hidden className="road-lines mt-10 hidden h-[3px] max-w-md rounded lg:block" />
             </div>
 
-            <BookingCard externalDestination={destination} />
+            <BookingCard externalDestination={destination} externalVehicle={vehicle} />
           </div>
         </section>
 
+        <Vehicles onIntercity={pickIntercity} />
         <HowItWorks />
         <Benefits />
         <Destinations onPick={pickDestination} />

@@ -30,6 +30,24 @@
 - [ ] **Insurance** — passenger and third-party cover requirements for app-based CNG rides.
 - [ ] **Office in service area** — reports say ride-sharing companies must have an office in their service area.
 
+## 2a. New vehicle types (Dec 2026) — extra questions
+
+The platform now offers **Motorcycle**, **Noah** and **Hiace** as well as CNG. Each needs its own confirmation:
+
+- [ ] **Motorcycle ride-sharing** — enlistment under the ride-sharing policy (other platforms operate motorcycles under it); helmet rules for rider and passenger; whether a pillion passenger service is allowed in Sylhet. *(Blocking for motorcycles)*
+- [ ] **Noah / Hiace intercity trips** — whether app-booked microbus hire between districts falls under the ride-sharing policy, rent-a-car rules, or contract-carriage permits; which permits each microbus needs for travel outside Sylhet; whether a vehicle registered in Sylhet may carry passengers to Dhaka, Chattogram etc. *(Blocking for Noah / Hiace)*
+- [ ] **Intercity fares** — whether there is a regulated fare or ceiling for hired microbuses; how tolls (e.g. bridge and highway tolls) and return-trip costs should be shown. The demo intercity fares (Noah ৳300 + ৳35/km, Hiace ৳500 + ৳45/km) are examples only.
+- [ ] **Driver hours** — rest rules for long-distance drivers (Sylhet–Dhaka is about 5–6 hours).
+
+### Customer voter ID (NID) for Noah / Hiace
+
+The app asks customers for their NID number (plus a verified phone) before a Noah or Hiace booking.
+
+- [ ] Counsel to confirm the **lawful basis** and that the consent wording shown in the app is adequate (EN/বাংলা text in `apps/web/src/i18n/dictionary.ts` → `nid.consent`).
+- [ ] Decide the **retention period** for customer NID numbers and how a customer can ask for deletion.
+- [ ] We only check the **format** (10, 13 or 17 digits). We must not say an NID is "verified" unless an authorised Election Commission verification service is used.
+- Stored encrypted (AES-256-GCM); only the last 4 digits are visible; full number never returned by the API; a keyed hash flags one NID used on several accounts; every add/change is audit-logged.
+
 ## 3. Data protection and consumer protection
 
 - [ ] Confirm current Bangladesh personal-data law status and obligations (a dedicated data protection law has been in draft/ordinance form — get counsel's view on what is in force).

@@ -74,20 +74,36 @@ export interface FareLine {
   amountPoisha: number;
 }
 
+export type VehicleTypeCode = "CNG" | "MOTORCYCLE" | "NOAH" | "HIACE";
+
+export type VehicleOption =
+  | { vehicleType: VehicleTypeCode; available: true; estimateId: string; fare: { totalPoisha: number; lines: FareLine[] }; isDemoFare: boolean; requiresCustomerNid: boolean }
+  | { vehicleType: VehicleTypeCode; available: false; reason: "OUTSIDE_COVERAGE" | "NOT_CONFIGURED" };
+
 export interface Estimate {
-  estimateId: string;
   distanceMeters: number;
   durationSec: number;
   polyline: string | null;
-  fare: { totalPoisha: number; lines: FareLine[] };
-  isDemoFare: boolean;
+  dropoffDistrict: { en: string; bn: string; division: string };
+  isIntercity: boolean;
+  options: VehicleOption[];
   expiresAt: string;
+}
+
+export interface CustomerMe {
+  name: string | null;
+  phone: string;
+  phoneMasked: string;
+  phoneVerified: boolean;
+  nid: string | null;
+  nidProvided: boolean;
 }
 
 export interface BookingView {
   id: string;
   code: string;
   status: string;
+  vehicleType?: VehicleTypeCode;
   estimatedFarePoisha: number;
   driver: null | { name: string | null; vehicle: { registrationNumber: string } | null };
 }

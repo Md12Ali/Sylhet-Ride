@@ -1,4 +1,4 @@
-import type { Booking, BookingStatus as DbStatus, PaymentMethod, Prisma } from "@prisma/client";
+import type { Booking, BookingStatus as DbStatus, PaymentMethod, Prisma, VehicleType } from "@prisma/client";
 import {
   ACTIVE_STATUSES,
   canTransition,
@@ -6,6 +6,7 @@ import {
   haversineMeters,
   settlementDirection,
   splitCommission,
+  VEHICLES,
   type Actor,
   type BookingStatus,
 } from "@sylhet-ride/core";
@@ -41,8 +42,13 @@ export async function createBooking(userId: string, input: { estimateId: string;
   if (estimate.expiresAt < new Date()) throw badRequest("ESTIMATE_EXPIRED", "This fare estimate has expired. Please check the fare again.");
 
   // Fare config must still be active: if admin changed fares, the customer must see the new price first.
-  const current = await getActiveFareConfig(estimate.fareConfiguration.operatingAreaId);
+  const current = await getActiveFareConfig(estimate.fareConfiguration.operatingAreaId, estimate.vehicleType);
   if (current.id !== estimate.fareConfigurationId) throw conflict("FARE_CHANGED", "Fares were updated. Please check the new fare before booking.");
+
+  // Noah / Hiace (long-distance) need the customer's voter ID on file as well as the verified phone.
+  if (VEHICLES[estimate.vehicleType].requiresCustomerNid && !user.customer.nidNumberEnc) {
+    throw conflict("NID_REQUIRED", "Please add your voter ID (NID) number before booking a Noah or Hiace.");
+  }
 
   const timeoutSec = await getSetting("booking_search_timeout_sec", defaults.bookingSearchTimeoutSec);
 
@@ -55,6 +61,8 @@ export async function createBooking(userId: string, input: { estimateId: string;
           customerId,
           operatingAreaId: estimate.fareConfiguration.operatingAreaId,
           fareEstimateId: estimate.id,
+          vehicleType: estimate.vehicleType,
+          dropoffDistrict: estimate.dropoffDistrict,
           paymentMethod: input.paymentMethod,
           idempotencyKey: input.idempotencyKey,
           pickupLat: estimate.pickupLat,
@@ -91,14 +99,14 @@ export async function createBooking(userId: string, input: { estimateId: string;
     throw err;
   }
 
-  await notify({ userId, template: "BOOKING_REQUESTED", title: "Looking for a CNG", body: `Booking ${booking.code} — we're finding a driver near you.`, data: { bookingId: booking.id } });
+  await notify({ userId, template: "BOOKING_REQUESTED", title: `Looking for a ${VEHICLES[booking.vehicleType].en}`, body: `Booking ${booking.code} — we're finding a driver near you.`, data: { bookingId: booking.id } });
   offerToNearbyDrivers(booking).catch((err) => logger.error({ err, bookingId: booking.id }, "driver offer failed"));
   return booking;
 }
 
 // ───────────────────────────── Matching ─────────────────────────────
 
-export async function findEligibleDriverUserIds(pickup: { lat: number; lng: number }) {
+export async function findEligibleDriverUserIds(pickup: { lat: number; lng: number }, vehicleType: VehicleType) {
   const radius = await getSetting("match_radius_m", defaults.matchRadiusMeters);
   const freshSince = new Date(Date.now() - 2 * 60_000);
   // Bounding box prefilter (~1° lat ≈ 111 km) before exact distance.
@@ -113,20 +121,21 @@ export async function findEligibleDriverUserIds(pickup: { lat: number; lng: numb
       lastLat: { gte: pickup.lat - dLat, lte: pickup.lat + dLat },
       lastLng: { gte: pickup.lng - dLng, lte: pickup.lng + dLng },
       bookings: { none: { status: { in: ACTIVE } } },
+      vehicles: { some: { isActive: true, type: vehicleType } },
     },
     include: { documents: { where: { deletedAt: null } }, vehicles: { where: { isActive: true }, include: { documents: { where: { deletedAt: null } } } } },
     take: 50,
   });
   return drivers
     .filter((d) => haversineMeters(pickup, { lat: d.lastLat!, lng: d.lastLng! }) <= radius)
-    .filter((d) => isDriverEligible(d, { ignoreOnline: false }))
+    .filter((d) => isDriverEligible(d, { ignoreOnline: false, vehicleType }))
     .map((d) => d.userId);
 }
 
 type DriverWithDocs = Prisma.DriverGetPayload<{ include: { documents: true; vehicles: { include: { documents: true } } } }>;
 
-export function isDriverEligible(d: DriverWithDocs, opts: { ignoreOnline: boolean; hasActiveTrip?: boolean }) {
-  const vehicle = d.vehicles.find((v) => v.isActive);
+export function isDriverEligible(d: DriverWithDocs, opts: { ignoreOnline: boolean; hasActiveTrip?: boolean; vehicleType?: VehicleType }) {
+  const vehicle = d.vehicles.find((v) => v.isActive && (!opts.vehicleType || v.type === opts.vehicleType));
   const docs = [...d.documents, ...(vehicle?.documents ?? [])].map((doc) => ({
     type: doc.type,
     verified: doc.reviewStatus === "VERIFIED",
@@ -143,11 +152,13 @@ export function isDriverEligible(d: DriverWithDocs, opts: { ignoreOnline: boolea
 }
 
 async function offerToNearbyDrivers(booking: Booking) {
-  const driverUserIds = await findEligibleDriverUserIds({ lat: booking.pickupLat, lng: booking.pickupLng });
+  const driverUserIds = await findEligibleDriverUserIds({ lat: booking.pickupLat, lng: booking.pickupLng }, booking.vehicleType);
   const countdown = await getSetting("acceptance_countdown_sec", defaults.acceptanceCountdownSec);
   emitToUsers(driverUserIds, "ride:offer", {
     bookingId: booking.id,
     code: booking.code,
+    vehicleType: booking.vehicleType,
+    dropoffDistrict: booking.dropoffDistrict,
     pickup: { lat: booking.pickupLat, lng: booking.pickupLng, address: booking.pickupAddress },
     dropoff: { lat: booking.dropoffLat, lng: booking.dropoffLng, address: booking.dropoffAddress },
     estimatedFarePoisha: booking.estimatedFarePoisha,
@@ -171,8 +182,13 @@ export async function acceptBooking(driverUserId: string, bookingId: string) {
     include: { documents: { where: { deletedAt: null } }, vehicles: { where: { isActive: true }, include: { documents: { where: { deletedAt: null } } } } },
   });
   if (!driver) throw forbidden();
-  if (!isDriverEligible(driver, { ignoreOnline: false })) throw forbidden("You are not eligible to accept rides right now. Check your status and documents.");
-  const vehicle = driver.vehicles.find((v) => v.isActive)!;
+  const target = await prisma.booking.findUnique({ where: { id: bookingId }, select: { vehicleType: true } });
+  if (!target) throw notFound("Booking");
+  // A driver can only accept rides for the type of vehicle they drive.
+  if (!isDriverEligible(driver, { ignoreOnline: false, vehicleType: target.vehicleType })) {
+    throw forbidden("You are not eligible to accept this ride. Check your status, documents and vehicle type.");
+  }
+  const vehicle = driver.vehicles.find((v) => v.isActive && v.type === target.vehicleType)!;
 
   let won: Booking | null = null;
   try {
@@ -182,6 +198,7 @@ export async function acceptBooking(driverUserId: string, bookingId: string) {
         where: {
           id: bookingId,
           requestExpiresAt: { gt: now },
+          vehicleType: target.vehicleType,
           OR: [{ status: "SEARCHING", driverId: null }, { status: "DRIVER_ASSIGNED", driverId: driver.id }],
         },
         data: { status: "DRIVER_ACCEPTED", driverId: driver.id, vehicleId: vehicle.id, acceptedAt: now, version: { increment: 1 } },
@@ -199,9 +216,9 @@ export async function acceptBooking(driverUserId: string, bookingId: string) {
   const customer = await prisma.customer.findUniqueOrThrow({ where: { id: won.customerId } });
   emitToUser(customer.userId, "booking:update", await bookingViewForCustomer(won.id));
   // Tell every other driver the request is gone.
-  const others = (await findEligibleDriverUserIds({ lat: won.pickupLat, lng: won.pickupLng })).filter((id) => id !== driverUserId);
+  const others = (await findEligibleDriverUserIds({ lat: won.pickupLat, lng: won.pickupLng }, won.vehicleType)).filter((id) => id !== driverUserId);
   emitToUsers(others, "ride:unavailable", { bookingId });
-  await notify({ userId: customer.userId, template: "DRIVER_ACCEPTED", title: "Driver on the way", body: `Your CNG driver accepted booking ${won.code}.`, data: { bookingId }, sms: true });
+  await notify({ userId: customer.userId, template: "DRIVER_ACCEPTED", title: "Driver on the way", body: `Your ${VEHICLES[won.vehicleType].en} driver accepted booking ${won.code}.`, data: { bookingId }, sms: true });
   return won;
 }
 
@@ -216,7 +233,7 @@ const STATUS_TIMESTAMP: Partial<Record<BookingStatus, keyof Booking>> = {
 
 const CUSTOMER_MESSAGES: Partial<Record<BookingStatus, [string, string]>> = {
   DRIVER_ARRIVING: ["Driver approaching", "Your driver is nearly at the pickup point."],
-  DRIVER_ARRIVED: ["Driver has arrived", "Your CNG is waiting at the pickup point."],
+  DRIVER_ARRIVED: ["Driver has arrived", "Your driver is waiting at the pickup point."],
   TRIP_STARTED: ["Trip started", "Have a safe journey."],
   TRIP_COMPLETED: ["Trip completed", "Thanks for riding with Sylhet Ride."],
   CANCELLED: ["Ride cancelled", "Your booking was cancelled."],
@@ -368,6 +385,8 @@ export async function bookingViewForCustomer(bookingId: string) {
     id: b.id,
     code: b.code,
     status: b.status,
+    vehicleType: b.vehicleType,
+    dropoffDistrict: b.dropoffDistrict,
     paymentMethod: b.paymentMethod,
     payment: b.payment,
     pickup: { lat: b.pickupLat, lng: b.pickupLng, address: b.pickupAddress },
@@ -398,6 +417,8 @@ export async function bookingViewForDriver(bookingId: string, driverUserId: stri
     id: b.id,
     code: b.code,
     status: b.status,
+    vehicleType: b.vehicleType,
+    dropoffDistrict: b.dropoffDistrict,
     paymentMethod: b.paymentMethod,
     pickup: { lat: b.pickupLat, lng: b.pickupLng, address: b.pickupAddress },
     dropoff: { lat: b.dropoffLat, lng: b.dropoffLng, address: b.dropoffAddress },

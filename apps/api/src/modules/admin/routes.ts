@@ -64,6 +64,7 @@ const poisha = z.number().int().min(0).max(10_000_000);
 const fareSchema = z.object({
   name: z.string().trim().min(3).max(100),
   operatingAreaId: z.string().uuid().nullable().default(null),
+  vehicleType: z.enum(["CNG", "MOTORCYCLE", "NOAH", "HIACE"]),
   baseFarePoisha: poisha,
   perKmPoisha: poisha,
   minimumFarePoisha: poisha,
@@ -94,7 +95,7 @@ adminRouter.post(
     const body = fareSchema.parse(req.body);
     if (!body.isDemo && !body.legalReference) throw badRequest("LEGAL_REFERENCE_REQUIRED", "Live (non-demo) fares need a reference to the authority or approval they are based on.");
     const created = await prisma.$transaction(async (tx) => {
-      const latest = await tx.fareConfiguration.findFirst({ where: { operatingAreaId: body.operatingAreaId }, orderBy: { version: "desc" }, select: { version: true } });
+      const latest = await tx.fareConfiguration.findFirst({ where: { operatingAreaId: body.operatingAreaId, vehicleType: body.vehicleType }, orderBy: { version: "desc" }, select: { version: true } });
       const row = await tx.fareConfiguration.create({
         data: { ...body, additionalCharges: body.additionalCharges as Prisma.InputJsonValue, version: (latest?.version ?? 0) + 1, createdById: req.auth!.userId, isActive: false },
       });
@@ -113,8 +114,9 @@ adminRouter.post(
     const row = await prisma.fareConfiguration.findUnique({ where: { id: req.params.id } });
     if (!row) throw notFound("Fare configuration");
     await prisma.$transaction(async (tx) => {
-      const previous = await tx.fareConfiguration.findFirst({ where: { operatingAreaId: row.operatingAreaId, isActive: true } });
-      await tx.fareConfiguration.updateMany({ where: { operatingAreaId: row.operatingAreaId, isActive: true }, data: { isActive: false } });
+      const scope = { operatingAreaId: row.operatingAreaId, vehicleType: row.vehicleType, isActive: true };
+      const previous = await tx.fareConfiguration.findFirst({ where: scope });
+      await tx.fareConfiguration.updateMany({ where: scope, data: { isActive: false } });
       await tx.fareConfiguration.update({ where: { id: row.id }, data: { isActive: true, activatedAt: new Date() } });
       await audit(tx, { req, action: "fare_config.activate", entityType: "fare_configuration", entityId: row.id, before: previous ? { activeId: previous.id } : null, after: { activeId: row.id } });
     });
@@ -136,7 +138,7 @@ adminRouter.get(
         : {}),
     };
     const [items, total] = await Promise.all([
-      prisma.driver.findMany({ where, include: { user: { select: { name: true, phone: true } }, vehicles: { select: { registrationNumber: true } } }, orderBy: { updatedAt: "desc" }, skip: (q.page - 1) * 25, take: 25 }),
+      prisma.driver.findMany({ where, include: { user: { select: { name: true, phone: true } }, vehicles: { select: { registrationNumber: true, type: true } } }, orderBy: { updatedAt: "desc" }, skip: (q.page - 1) * 25, take: 25 }),
       prisma.driver.count({ where }),
     ]);
     // Masked by default: full phone/NID only through audited detail views.
@@ -213,13 +215,13 @@ adminRouter.get(
         orderBy: { createdAt: "desc" },
         skip: (q.page - 1) * 25,
         take: 25,
-        include: { driver: { include: { user: { select: { name: true } } } }, customer: { include: { user: { select: { name: true } } } }, payment: { select: { status: true } } },
+        include: { driver: { include: { user: { select: { name: true } } } }, customer: { include: { user: { select: { name: true, phone: true } } } }, payment: { select: { status: true } } },
       }),
       prisma.booking.count({ where }),
     ]);
     res.json({
       total,
-      items: items.map((b) => ({ id: b.id, code: b.code, status: b.status, customer: b.customer.user.name, driver: b.driver?.user.name ?? null, pickup: b.pickupAddress, dropoff: b.dropoffAddress, fare: b.finalFarePoisha ?? b.estimatedFarePoisha, paymentMethod: b.paymentMethod, paymentStatus: b.payment?.status, cancelReason: b.cancelReason, createdAt: b.createdAt })),
+      items: items.map((b) => ({ id: b.id, code: b.code, status: b.status, vehicleType: b.vehicleType, dropoffDistrict: b.dropoffDistrict, customer: b.customer.user.name, customerPhone: maskBdMobile(b.customer.user.phone), customerNid: b.customer.nidLast4 ? `•••••• ${b.customer.nidLast4}` : null, driver: b.driver?.user.name ?? null, pickup: b.pickupAddress, dropoff: b.dropoffAddress, fare: b.finalFarePoisha ?? b.estimatedFarePoisha, paymentMethod: b.paymentMethod, paymentStatus: b.payment?.status, cancelReason: b.cancelReason, createdAt: b.createdAt })),
     });
   }),
 );

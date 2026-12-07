@@ -11,6 +11,14 @@
 - Customer website: homepage with booking card, map picker, fare breakdown, EN/বাংলা, login with OTP
 - Legal compliance gate document; demo mode on by default
 
+## ✅ Phase 1b — Coverage and vehicle types (Dec 2026)
+
+- Whole of Sylhet District: 13 upazilas, 93 unions, landmarks; live OpenStreetMap search for villages
+- Vehicle types: CNG, Motorcycle (Sylhet District) and Noah, Hiace (anywhere in Bangladesh, all 64 districts)
+- One estimate shows the fare for every vehicle; drivers only receive rides for their vehicle type
+- Customer voter ID (NID) + verified phone required for Noah / Hiace, stored encrypted
+- Live on Render (website + API) with a Neon PostgreSQL database
+
 ## Phase 2 — Complete the customer and driver journeys (web)
 
 - [ ] Ride tracking page `/rides/[id]` — live driver marker, status timeline, cancel, share, pay with bKash, receipt, rating

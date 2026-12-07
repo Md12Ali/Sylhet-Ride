@@ -58,3 +58,8 @@ export function decryptField(stored: string): string {
 export function last4(value: string): string {
   return value.replace(/\D/g, "").slice(-4);
 }
+
+/** Keyed hash for matching identifiers (e.g. the same NID on two accounts) without storing them in clear. */
+export function hashIdentifier(kind: string, value: string): string {
+  return createHmac("sha256", config.OTP_HMAC_SECRET).update(`${kind}:${value}`).digest("hex");
+}

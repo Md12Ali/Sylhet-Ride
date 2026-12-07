@@ -27,6 +27,13 @@ enum AccountStatus {
   DELETED
 }
 
+enum VehicleType {
+  CNG
+  MOTORCYCLE
+  NOAH
+  HIACE
+}
+
 enum DriverStatus {
   DRAFT
   SUBMITTED
@@ -193,6 +200,12 @@ model Customer {
   userId           String    @unique @db.Uuid
   user             User      @relation(fields: [userId], references: [id])
   savedLocations   Json      @default("[]") // [{label, lat, lng, address}]
+  // Voter ID (NID) — required for Noah/Hiace bookings. Encrypted; last 4 kept for masked display;
+  // keyed hash lets admins spot one NID used across many accounts without decrypting.
+  nidNumberEnc     String?
+  nidLast4         String?   @db.VarChar(4)
+  nidHash          String?
+  nidConsentAt     DateTime?
   ratingAvg        Decimal?  @db.Decimal(3, 2)
   ratingCount      Int       @default(0)
   createdAt        DateTime  @default(now())
@@ -200,6 +213,7 @@ model Customer {
   bookings         Booking[]
   reviewsWritten   Review[]  @relation("ReviewByCustomer")
 
+  @@index([nidHash])
   @@map("customers")
 }
 
@@ -267,6 +281,8 @@ model Vehicle {
   driverId           String            @db.Uuid
   driver             Driver            @relation(fields: [driverId], references: [id])
   registrationNumber String            @unique // e.g. "Sylhet-Tha-11-1234", normalised upper-case
+  type               VehicleType       @default(CNG)
+  seats              Int?
   colour             String?
   isActive           Boolean           @default(true)
   createdAt          DateTime          @default(now())
@@ -366,6 +382,7 @@ model FareConfiguration {
   name                   String
   operatingAreaId        String?        @db.Uuid
   operatingArea          OperatingArea? @relation(fields: [operatingAreaId], references: [id])
+  vehicleType            VehicleType    @default(CNG)
   baseFarePoisha         Int
   perKmPoisha            Int
   minimumFarePoisha      Int
@@ -385,7 +402,7 @@ model FareConfiguration {
   activatedAt            DateTime?
   fareEstimates          FareEstimate[]
 
-  @@index([operatingAreaId, isActive])
+  @@index([operatingAreaId, vehicleType, isActive])
   @@map("fare_configurations")
 }
 
@@ -393,6 +410,8 @@ model FareEstimate {
   id                  String            @id @default(uuid()) @db.Uuid
   fareConfigurationId String            @db.Uuid
   fareConfiguration   FareConfiguration @relation(fields: [fareConfigurationId], references: [id])
+  vehicleType         VehicleType       @default(CNG)
+  dropoffDistrict     String? // e.g. "Dhaka" for intercity trips
   userId              String?           @db.Uuid
   pickupLat           Float
   pickupLng           Float
@@ -427,6 +446,8 @@ model Booking {
   fareEstimateId     String         @unique @db.Uuid // one estimate → at most one booking
   fareEstimate       FareEstimate   @relation(fields: [fareEstimateId], references: [id])
   status             BookingStatus  @default(SEARCHING)
+  vehicleType        VehicleType    @default(CNG)
+  dropoffDistrict    String?
   paymentMethod      PaymentMethod
   idempotencyKey     String // client-generated; prevents duplicate bookings on retry
   pickupLat          Float
@@ -462,6 +483,7 @@ model Booking {
 
   @@unique([customerId, idempotencyKey])
   @@index([status, createdAt])
+  @@index([status, vehicleType])
   @@index([driverId, status])
   @@index([customerId, createdAt])
   @@map("bookings")

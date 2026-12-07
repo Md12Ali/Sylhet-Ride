@@ -6,3 +6,6 @@ export * from "./booking-status";
 export * from "./driver-eligibility";
 export * from "./geo";
 export * from "./sylhet-district";
+export * from "./vehicles";
+export * from "./nid";
+export * from "./bd-cities";

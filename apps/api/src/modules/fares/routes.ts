@@ -3,7 +3,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { ah } from "../../lib/errors.js";
 import { verifyAccessToken } from "../../lib/tokens.js";
-import { createEstimate } from "./service.js";
+import { createEstimates } from "./service.js";
 
 export const faresRouter = Router();
 
@@ -31,6 +31,6 @@ faresRouter.post(
         /* anonymous estimate */
       }
     }
-    res.json(await createEstimate({ ...body, userId }));
+    res.json(await createEstimates({ ...body, userId }));
   }),
 );

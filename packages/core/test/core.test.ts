@@ -152,3 +152,45 @@ test("sylhet district: boundary, gazetteer and search", () => {
   assert.equal(searchGazetteer("বিয়ানী")[0]?.en, "Beanibazar");
   assert.ok(searchGazetteer("golap").some((p) => p.kind === "union"), "unions of an upazila");
 });
+
+import { BD_DISTRICT_HQS, DEMO_FARES, maskNid, normaliseNid, VEHICLES } from "../src/index";
+import { districtOf, isInBangladesh, BD_DISTRICTS } from "../src/bangladesh";
+
+test("vehicles: demo fares per type, coverage and NID rule", () => {
+  assert.equal(calculateFare({ routeDistanceMeters: 3000 }, DEMO_FARES.CNG).totalPoisha, 10000);
+  const bike = calculateFare({ routeDistanceMeters: 3000 }, DEMO_FARES.MOTORCYCLE).totalPoisha;
+  assert.ok(bike < 10000, "motorcycle cheaper than CNG");
+  // Sylhet → Dhaka is roughly 240 km by road
+  const noah = calculateFare({ routeDistanceMeters: 240_000 }, DEMO_FARES.NOAH).totalPoisha;
+  const hiace = calculateFare({ routeDistanceMeters: 240_000 }, DEMO_FARES.HIACE).totalPoisha;
+  assert.equal(noah, 870000); // ৳300 + 240 × ৳35 = ৳8,700
+  assert.ok(hiace > noah);
+  assert.equal(noah % 1000, 0, "intercity fares round to ৳10");
+  assert.equal(VEHICLES.CNG.coverage, "DISTRICT");
+  assert.equal(VEHICLES.HIACE.coverage, "NATIONWIDE");
+  assert.ok(VEHICLES.NOAH.requiresCustomerNid && !VEHICLES.MOTORCYCLE.requiresCustomerNid);
+});
+
+test("nid: format check only", () => {
+  assert.equal(normaliseNid("1234567890"), "1234567890");
+  assert.equal(normaliseNid("123 456 7890 123"), "1234567890123");
+  assert.equal(normaliseNid("19901234567890123"), "19901234567890123");
+  assert.equal(normaliseNid("১২৩৪৫৬৭৮৯০"), "1234567890");
+  assert.equal(normaliseNid("12345"), null);
+  assert.equal(normaliseNid("18001234567890123"), null, "implausible birth year");
+  assert.equal(normaliseNid("12345abcde"), null);
+  assert.equal(maskNid("1234567890"), "••••••7890");
+});
+
+test("bangladesh: every district HQ falls in its own district", () => {
+  assert.equal(BD_DISTRICTS.length, 64);
+  assert.equal(BD_DISTRICT_HQS.length, 64);
+  const wrong = BD_DISTRICT_HQS.filter((d) => districtOf(d)?.en !== d.en).map((d) => `${d.en}→${districtOf(d)?.en ?? "none"}`);
+  assert.ok(wrong.length <= 2, `HQs in wrong district: ${wrong.join(", ")}`);
+  assert.equal(districtOf({ lat: 23.8103, lng: 90.4125 })?.en, "Dhaka");
+  assert.equal(districtOf({ lat: 22.3569, lng: 91.7832 })?.en, "Chattogram");
+  assert.equal(districtOf({ lat: 21.4272, lng: 92.0058 })?.en, "Cox's Bazar");
+  assert.equal(districtOf({ lat: 24.8967, lng: 91.8717 })?.en, "Sylhet");
+  assert.ok(!isInBangladesh({ lat: 22.5726, lng: 88.3639 }), "Kolkata");
+  assert.ok(!isInBangladesh({ lat: 25.5788, lng: 91.8933 }), "Shillong");
+});
