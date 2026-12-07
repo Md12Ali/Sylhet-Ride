@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { config } from "../../config.js";
+import { availablePaymentMethods, config } from "../../config.js";
 import { prisma } from "../../lib/prisma.js";
 import { ah, notFound } from "../../lib/errors.js";
 import { getSetting } from "../../lib/settings.js";
@@ -17,7 +17,14 @@ publicRouter.get(
       getSetting("support_info", null),
       prisma.operatingArea.findMany({ where: { isActive: true }, select: { id: true, name: true, nameBn: true, polygon: true } }),
     ]);
-    res.json({ demoMode, maintenance, support, operatingAreas: areas, paymentMethods: ["CASH", "BKASH"] });
+    res.json({
+      demoMode,
+      maintenance,
+      support,
+      operatingAreas: areas,
+      // All methods the platform supports, and which are switched on right now.
+      paymentMethods: (["CASH", "BKASH", "SSLCOMMERZ"] as const).map((code) => ({ code, available: availablePaymentMethods().includes(code) })),
+    });
   }),
 );
 

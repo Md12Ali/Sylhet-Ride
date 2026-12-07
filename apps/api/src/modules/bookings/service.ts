@@ -7,10 +7,13 @@ import {
   settlementDirection,
   splitCommission,
   VEHICLES,
+  validateScheduledTime,
+  DEFAULT_SCHEDULE_RULES,
+  dispatchLeadMinutes,
   type Actor,
   type BookingStatus,
 } from "@sylhet-ride/core";
-import { config, defaults } from "../../config.js";
+import { availablePaymentMethods, config, defaults } from "../../config.js";
 import { prisma, type Tx } from "../../lib/prisma.js";
 import { bookingCode, randomToken } from "../../lib/crypto.js";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../../lib/errors.js";
@@ -24,7 +27,17 @@ const ACTIVE = ACTIVE_STATUSES as DbStatus[];
 
 // ───────────────────────────── Create ─────────────────────────────
 
-export async function createBooking(userId: string, input: { estimateId: string; paymentMethod: PaymentMethod; idempotencyKey: string }) {
+export interface CreateBookingInput {
+  estimateId: string;
+  paymentMethod: PaymentMethod;
+  idempotencyKey: string;
+  /** Pre-booking: pickup time. Omit to ride now. */
+  scheduledFor?: Date;
+  tripPurpose?: "AIRPORT" | "HOSPITAL" | "SIGHTSEEING" | "OTHER";
+  customerNote?: string;
+}
+
+export async function createBooking(userId: string, input: CreateBookingInput) {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { customer: true } });
   if (!user.phoneVerified) throw forbidden("Please verify your phone number before booking.");
   if (user.status !== "ACTIVE" || !user.customer) throw forbidden("This account cannot make bookings.");
@@ -50,6 +63,23 @@ export async function createBooking(userId: string, input: { estimateId: string;
     throw conflict("NID_REQUIRED", "Please add your voter ID (NID) number before booking a Noah or Hiace.");
   }
 
+  // Only offer payment methods whose gateway is actually connected.
+  if (!availablePaymentMethods().includes(input.paymentMethod)) {
+    throw conflict("PAYMENT_METHOD_UNAVAILABLE", "This payment method isn't available yet. Please choose cash.");
+  }
+
+  // Pre-booking checks. The estimate must have been made for the same mode, because coverage differs
+  // (e.g. a pre-booked motorcycle can leave Sylhet District, a ride-now one cannot).
+  const scheduled = Boolean(input.scheduledFor);
+  if (scheduled !== estimate.forScheduled) throw conflict("ESTIMATE_MODE", "Please check the fare again for this booking.");
+  if (input.scheduledFor) {
+    const problem = validateScheduledTime(input.scheduledFor, new Date(), DEFAULT_SCHEDULE_RULES);
+    if (problem === "TOO_SOON") throw badRequest("SCHEDULE_TOO_SOON", `Pre-bookings must be at least ${DEFAULT_SCHEDULE_RULES.minLeadMinutes} minutes from now. For sooner, book now.`);
+    if (problem) throw badRequest("SCHEDULE_TOO_FAR", `You can pre-book up to ${DEFAULT_SCHEDULE_RULES.maxDaysAhead} days ahead.`);
+    const upcoming = await prisma.booking.count({ where: { customerId, status: "SCHEDULED" } });
+    if (upcoming >= defaults.maxUpcomingPrebookings) throw conflict("TOO_MANY_PREBOOKINGS", `You can have up to ${defaults.maxUpcomingPrebookings} upcoming pre-bookings.`);
+  }
+
   const timeoutSec = await getSetting("booking_search_timeout_sec", defaults.bookingSearchTimeoutSec);
 
   let booking: Booking;
@@ -63,6 +93,10 @@ export async function createBooking(userId: string, input: { estimateId: string;
           fareEstimateId: estimate.id,
           vehicleType: estimate.vehicleType,
           dropoffDistrict: estimate.dropoffDistrict,
+          status: scheduled ? "SCHEDULED" : "SEARCHING",
+          scheduledFor: input.scheduledFor,
+          tripPurpose: input.tripPurpose,
+          customerNote: input.customerNote?.slice(0, 300),
           paymentMethod: input.paymentMethod,
           idempotencyKey: input.idempotencyKey,
           pickupLat: estimate.pickupLat,
@@ -73,10 +107,10 @@ export async function createBooking(userId: string, input: { estimateId: string;
           dropoffAddress: estimate.dropoffAddress,
           estimatedFarePoisha: estimate.totalPoisha,
           commissionBps: estimate.fareConfiguration.commissionBps, // snapshot so later rate changes don't alter this trip
-          requestExpiresAt: new Date(Date.now() + timeoutSec * 1000),
+          requestExpiresAt: new Date((input.scheduledFor?.getTime() ?? Date.now()) + timeoutSec * 1000),
         },
       });
-      await tx.bookingStatusHistory.create({ data: { bookingId: b.id, toStatus: "SEARCHING", actor: "CUSTOMER", actorId: userId } });
+      await tx.bookingStatusHistory.create({ data: { bookingId: b.id, toStatus: scheduled ? "SCHEDULED" : "SEARCHING", actor: "CUSTOMER", actorId: userId } });
       await tx.payment.create({
         data: {
           bookingId: b.id,
@@ -99,6 +133,10 @@ export async function createBooking(userId: string, input: { estimateId: string;
     throw err;
   }
 
+  if (booking.scheduledFor) {
+    await notify({ userId, template: "PREBOOKING_CONFIRMED", title: "Pre-booking confirmed", body: `${VEHICLES[booking.vehicleType].en} booked for ${formatDhaka(booking.scheduledFor)} (Bangladesh time). Ref ${booking.code}.`, data: { bookingId: booking.id }, sms: true });
+    return booking; // drivers are offered the ride shortly before pickup (dispatchDuePrebookings)
+  }
   await notify({ userId, template: "BOOKING_REQUESTED", title: `Looking for a ${VEHICLES[booking.vehicleType].en}`, body: `Booking ${booking.code} — we're finding a driver near you.`, data: { bookingId: booking.id } });
   offerToNearbyDrivers(booking).catch((err) => logger.error({ err, bookingId: booking.id }, "driver offer failed"));
   return booking;
@@ -312,6 +350,55 @@ export async function changeStatus(params: {
   return updated;
 }
 
+export function formatDhaka(d: Date): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+}
+
+/**
+ * Moves pre-bookings into the normal search flow shortly before pickup (20 min for local trips,
+ * 60 min for intercity) and offers them to nearby drivers of the right vehicle type.
+ * If the customer is still on another ride, it retries each run; after the grace period it cancels.
+ */
+export async function dispatchDuePrebookings() {
+  const now = Date.now();
+  const due = await prisma.booking.findMany({
+    where: { status: "SCHEDULED", scheduledFor: { lte: new Date(now + 60 * 60_000) } },
+    include: { customer: true },
+    take: 50,
+  });
+  const timeoutSec = await getSetting("booking_search_timeout_sec", defaults.bookingSearchTimeoutSec);
+  let dispatched = 0;
+  for (const b of due) {
+    const pickupAt = b.scheduledFor!.getTime();
+    const intercity = Boolean(b.dropoffDistrict && b.dropoffDistrict !== "Sylhet");
+    if (pickupAt - dispatchLeadMinutes(intercity) * 60_000 > now) continue;
+    if (now > pickupAt + defaults.scheduledGraceMinutes * 60_000) {
+      await changeStatus({ bookingId: b.id, to: "CANCELLED", actor: "SYSTEM", actorUserId: null, reason: "Pre-booking could not be dispatched in time" }).catch(() => undefined);
+      continue;
+    }
+    try {
+      const updated = await prisma.$transaction(async (tx) => {
+        const r = await tx.booking.updateMany({
+          where: { id: b.id, status: "SCHEDULED" },
+          // Drivers can accept until a while after the pickup time.
+          data: { status: "SEARCHING", dispatchedAt: new Date(), requestExpiresAt: new Date(Math.max(now, pickupAt) + timeoutSec * 1000), version: { increment: 1 } },
+        });
+        if (r.count !== 1) return null;
+        await tx.bookingStatusHistory.create({ data: { bookingId: b.id, fromStatus: "SCHEDULED", toStatus: "SEARCHING", actor: "SYSTEM", note: "Pre-booking dispatched" } });
+        return tx.booking.findUniqueOrThrow({ where: { id: b.id } });
+      });
+      if (!updated) continue;
+      dispatched++;
+      await notify({ userId: b.customer.userId, template: "PREBOOKING_DISPATCHED", title: "Finding your driver", body: `We're finding a driver for your ${formatDhaka(b.scheduledFor!)} pickup (ref ${b.code}).`, data: { bookingId: b.id } });
+      offerToNearbyDrivers(updated).catch((err) => logger.error({ err, bookingId: b.id }, "driver offer failed"));
+    } catch (err) {
+      // P2002: the customer is on another ride right now — try again next run.
+      if ((err as { code?: string }).code !== "P2002") logger.error({ err, bookingId: b.id }, "pre-booking dispatch failed");
+    }
+  }
+  return dispatched;
+}
+
 /** Bookings nobody accepted in time are cancelled by the system. Run on an interval. */
 export async function expireStaleSearches() {
   const stale = await prisma.booking.findMany({ where: { status: "SEARCHING", requestExpiresAt: { lt: new Date() } }, select: { id: true } });
@@ -387,6 +474,9 @@ export async function bookingViewForCustomer(bookingId: string) {
     status: b.status,
     vehicleType: b.vehicleType,
     dropoffDistrict: b.dropoffDistrict,
+    scheduledFor: b.scheduledFor,
+    tripPurpose: b.tripPurpose,
+    customerNote: b.customerNote,
     paymentMethod: b.paymentMethod,
     payment: b.payment,
     pickup: { lat: b.pickupLat, lng: b.pickupLng, address: b.pickupAddress },
@@ -419,6 +509,9 @@ export async function bookingViewForDriver(bookingId: string, driverUserId: stri
     status: b.status,
     vehicleType: b.vehicleType,
     dropoffDistrict: b.dropoffDistrict,
+    scheduledFor: b.scheduledFor,
+    tripPurpose: b.tripPurpose,
+    customerNote: b.customerNote,
     paymentMethod: b.paymentMethod,
     pickup: { lat: b.pickupLat, lng: b.pickupLng, address: b.pickupAddress },
     dropoff: { lat: b.dropoffLat, lng: b.dropoffLng, address: b.dropoffAddress },

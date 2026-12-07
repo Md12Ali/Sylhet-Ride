@@ -17,6 +17,8 @@
 - Vehicle types: CNG, Motorcycle (Sylhet District) and Noah, Hiace (anywhere in Bangladesh, all 64 districts)
 - One estimate shows the fare for every vehicle; drivers only receive rides for their vehicle type
 - Customer voter ID (NID) + verified phone required for Noah / Hiace, stored encrypted
+- Pre-booking (up to 30 days ahead, Bangladesh time) for airports, hospitals and sightseeing; dispatched to drivers before pickup
+- Payment options: cash, bKash, and Nagad / Rocket / cards via SSLCOMMERZ (online methods switch on when merchant credentials are added)
 - Live on Render (website + API) with a Neon PostgreSQL database
 
 ## Phase 2 — Complete the customer and driver journeys (web)

@@ -69,6 +69,7 @@ enum OtpPurpose {
 }
 
 enum BookingStatus {
+  SCHEDULED // pre-booked; dispatched shortly before scheduledFor
   SEARCHING
   DRIVER_ASSIGNED
   DRIVER_ACCEPTED
@@ -89,6 +90,7 @@ enum Actor {
 enum PaymentMethod {
   CASH
   BKASH
+  SSLCOMMERZ // hosted checkout: Nagad, Rocket, Upay, cards, internet banking
 }
 
 enum PaymentStatus {
@@ -412,6 +414,7 @@ model FareEstimate {
   fareConfiguration   FareConfiguration @relation(fields: [fareConfigurationId], references: [id])
   vehicleType         VehicleType       @default(CNG)
   dropoffDistrict     String? // e.g. "Dhaka" for intercity trips
+  forScheduled        Boolean           @default(false) // estimate made for a pre-booking (coverage differs)
   userId              String?           @db.Uuid
   pickupLat           Float
   pickupLng           Float
@@ -448,6 +451,10 @@ model Booking {
   status             BookingStatus  @default(SEARCHING)
   vehicleType        VehicleType    @default(CNG)
   dropoffDistrict    String?
+  scheduledFor       DateTime? // pre-booked pickup time (null = ride now)
+  tripPurpose        String? // AIRPORT, HOSPITAL, SIGHTSEEING, OTHER
+  customerNote       String? // e.g. flight number, ward, landmark
+  dispatchedAt       DateTime?
   paymentMethod      PaymentMethod
   idempotencyKey     String // client-generated; prevents duplicate bookings on retry
   pickupLat          Float
@@ -484,6 +491,7 @@ model Booking {
   @@unique([customerId, idempotencyKey])
   @@index([status, createdAt])
   @@index([status, vehicleType])
+  @@index([status, scheduledFor])
   @@index([driverId, status])
   @@index([customerId, createdAt])
   @@map("bookings")

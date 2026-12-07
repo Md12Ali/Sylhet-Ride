@@ -1,4 +1,5 @@
 export const BOOKING_STATUSES = [
+  "SCHEDULED", // pre-booked; dispatched to drivers shortly before the pickup time
   "SEARCHING",
   "DRIVER_ASSIGNED",
   "DRIVER_ACCEPTED",
@@ -37,6 +38,10 @@ export const LOCATION_SHARING_STATUSES: readonly BookingStatus[] = [
  * When a driver accepts an open request directly, the booking goes SEARCHING → DRIVER_ACCEPTED.
  */
 const TRANSITIONS: Record<BookingStatus, Partial<Record<BookingStatus, readonly Actor[]>>> = {
+  SCHEDULED: {
+    SEARCHING: ["SYSTEM", "ADMIN"], // dispatch window reached
+    CANCELLED: ["CUSTOMER", "ADMIN", "SYSTEM"],
+  },
   SEARCHING: {
     DRIVER_ASSIGNED: ["ADMIN", "SYSTEM"],
     DRIVER_ACCEPTED: ["DRIVER"],

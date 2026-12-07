@@ -4,7 +4,7 @@ import { createApp } from "./app.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { startRealtime } from "./realtime/socket.js";
-import { expireStaleSearches } from "./modules/bookings/service.js";
+import { dispatchDuePrebookings, expireStaleSearches } from "./modules/bookings/service.js";
 import { reconcileBkashPayments } from "./modules/payments/routes.js";
 
 const app = createApp();
@@ -14,6 +14,7 @@ startRealtime(server);
 // Background jobs. For several API instances, move these to a single worker or a job queue.
 const timers = [
   setInterval(() => expireStaleSearches().catch((err) => logger.error({ err }, "expire job failed")), 30_000),
+  setInterval(() => dispatchDuePrebookings().catch((err) => logger.error({ err }, "pre-booking dispatch failed")), 30_000),
   setInterval(() => {
     if (bkashConfigured) reconcileBkashPayments().catch((err) => logger.error({ err }, "reconcile job failed"));
   }, 5 * 60_000),

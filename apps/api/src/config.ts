@@ -32,6 +32,12 @@ const schema = z.object({
   BKASH_USERNAME: z.string().optional().default(""),
   BKASH_PASSWORD: z.string().optional().default(""),
   BKASH_CALLBACK_URL: z.string().default("http://localhost:4000/api/payments/bkash/callback"),
+
+  // Public URL of this API (payment gateways send customers and notifications back here).
+  PUBLIC_API_URL: z.string().url().default("http://localhost:4000"),
+  SSLCZ_MODE: z.enum(["sandbox", "live"]).default("sandbox"),
+  SSLCZ_STORE_ID: z.string().optional().default(""),
+  SSLCZ_STORE_PASSWORD: z.string().optional().default(""),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -53,6 +59,13 @@ export const bkashConfigured = Boolean(
   config.BKASH_APP_KEY && config.BKASH_APP_SECRET && config.BKASH_USERNAME && config.BKASH_PASSWORD,
 );
 
+export const sslczConfigured = Boolean(config.SSLCZ_STORE_ID && config.SSLCZ_STORE_PASSWORD);
+
+/** Payment methods customers can choose right now (online ones only once their gateway is configured). */
+export function availablePaymentMethods(): ("CASH" | "BKASH" | "SSLCOMMERZ")[] {
+  return ["CASH", ...(bkashConfigured ? (["BKASH"] as const) : []), ...(sslczConfigured ? (["SSLCOMMERZ"] as const) : [])];
+}
+
 /** Operational tunables. Admin-editable values live in system_settings; these are fallbacks. */
 export const defaults = {
   otpTtlSec: 300,
@@ -63,6 +76,9 @@ export const defaults = {
   refreshTokenTtlDays: 30,
   fareEstimateTtlSec: 10 * 60,
   bookingSearchTimeoutSec: 5 * 60,
+  maxUpcomingPrebookings: 5,
+  /** Cancel a pre-booking if it still can't be dispatched this long after its pickup time. */
+  scheduledGraceMinutes: 30,
   acceptanceCountdownSec: 30,
   matchRadiusMeters: 3000,
   locationMinIntervalMs: 5000,

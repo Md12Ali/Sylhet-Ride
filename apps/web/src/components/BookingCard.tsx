@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatBDT, isInSylhetDistrict, normaliseNid, VEHICLES, VEHICLE_TYPES } from "@sylhet-ride/core";
+import { coverageFor, dateToDhakaLocal, dhakaLocalToDate, formatBDT, isInSylhetDistrict, normaliseNid, validateScheduledTime, VEHICLES, VEHICLE_TYPES } from "@sylhet-ride/core";
 import { useI18n } from "@/i18n/I18nProvider";
 import { api, ApiError, isLoggedIn, restoreSession, type BookingView, type CustomerMe, type Estimate, type VehicleTypeCode } from "@/lib/api";
 import type { MapPoint } from "./MapPicker";
@@ -19,6 +19,15 @@ export interface RoutePoint extends MapPoint {
 }
 
 type Field = "pickup" | "destination";
+type PayCode = "CASH" | "BKASH" | "SSLCOMMERZ";
+const PURPOSES = ["AIRPORT", "HOSPITAL", "SIGHTSEEING", "OTHER"] as const;
+
+/** Default pre-book time: about an hour from now, on a quarter hour, in Bangladesh time. */
+function defaultPickupLocal() {
+  const d = new Date(Date.now() + 75 * 60_000);
+  d.setUTCMinutes(Math.floor(d.getUTCMinutes() / 15) * 15, 0, 0);
+  return dateToDhakaLocal(d);
+}
 
 export function BookingCard({ externalDestination, externalVehicle }: { externalDestination?: RoutePoint | null; externalVehicle?: VehicleTypeCode | null }) {
   const { t, locale, num } = useI18n();
@@ -30,7 +39,12 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [method, setMethod] = useState<"CASH" | "BKASH">("CASH");
+  const [method, setMethod] = useState<PayCode>("CASH");
+  const [payAvailable, setPayAvailable] = useState<Record<PayCode, boolean>>({ CASH: true, BKASH: false, SSLCOMMERZ: false });
+  const [mode, setMode] = useState<"now" | "later">("now");
+  const [whenLocal, setWhenLocal] = useState<string>(() => defaultPickupLocal());
+  const [purpose, setPurpose] = useState<(typeof PURPOSES)[number]>("AIRPORT");
+  const [note, setNote] = useState("");
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [booking, setBooking] = useState<BookingView | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +52,17 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
   const idempotencyKeys = useRef<Record<string, string>>({});
 
   const info = VEHICLES[vehicle];
-  const nationwide = info.coverage === "NATIONWIDE";
+  const scheduled = mode === "later";
+  const nationwide = coverageFor(vehicle, scheduled) === "NATIONWIDE";
+  const scheduledAt = scheduled ? dhakaLocalToDate(whenLocal) : null;
+  const scheduleProblem = scheduled ? (scheduledAt ? validateScheduledTime(scheduledAt, new Date()) : "INVALID") : null;
+
+  // Which payment methods are switched on (online ones only once their gateway is connected).
+  useEffect(() => {
+    api<{ paymentMethods: { code: PayCode; available: boolean }[] }>("/api/public/config", { auth: false })
+      .then((c) => setPayAvailable(Object.fromEntries(c.paymentMethods.map((m) => [m.code, m.available])) as Record<PayCode, boolean>))
+      .catch(() => undefined);
+  }, []);
   const vName = (v: VehicleTypeCode) => (locale === "bn" ? VEHICLES[v].bn : VEHICLES[v].en);
 
   useEffect(() => {
@@ -58,7 +82,7 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
       setError(null);
       try {
         const e = await api<Estimate>("/api/fares/estimate", {
-          body: { pickup: { lat: pickup.lat, lng: pickup.lng, address: pickup.label }, dropoff: { lat: destination.lat, lng: destination.lng, address: destination.label } },
+          body: { pickup: { lat: pickup.lat, lng: pickup.lng, address: pickup.label }, dropoff: { lat: destination.lat, lng: destination.lng, address: destination.label }, scheduled },
         });
         setEstimate(e);
         // An intercity destination: move the customer to the first vehicle that can go there.
@@ -75,7 +99,7 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
     }, 350);
     return () => clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickup, destination, t.common.error]);
+  }, [pickup, destination, scheduled, t.common.error]);
 
   /** Sets a point from GPS or a map tap, checks the service area, then names it. */
   const setPointWithName = useCallback(
@@ -148,13 +172,24 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
     if (!selectedOk) return;
     // Same key for retries of this estimate → the server never creates a duplicate booking.
     const key = (idempotencyKeys.current[selectedOk.estimateId] ??= crypto.randomUUID());
-    const b = await api<BookingView>("/api/bookings", { body: { estimateId: selectedOk.estimateId, paymentMethod: method, idempotencyKey: key } });
+    const b = await api<BookingView>("/api/bookings", {
+      body: {
+        estimateId: selectedOk.estimateId,
+        paymentMethod: method,
+        idempotencyKey: key,
+        ...(scheduled && scheduledAt ? { scheduledFor: scheduledAt.toISOString(), tripPurpose: purpose, customerNote: note.trim() || undefined } : {}),
+      },
+    });
     setBooking(b);
     setNidStep(null);
   };
 
   const findRide = async () => {
     if (!selectedOk) return;
+    if (scheduleProblem) {
+      setError(scheduleProblem === "TOO_FAR" ? t.prebook.tooFar : t.prebook.tooSoon);
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
@@ -203,7 +238,49 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
   return (
     <div id="book" className="scroll-mt-24 overflow-hidden rounded-[var(--radius-card)] bg-white shadow-[var(--shadow-lift)] ring-1 ring-black/5">
       <div className="p-5 sm:p-6">
-        <h2 className="text-lg font-bold text-charcoal">{t.vehicles.title}</h2>
+        <div className="grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1" role="tablist" aria-label={t.prebook.later}>
+          {(["now", "later"] as const).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={`rounded-xl py-2.5 text-sm font-bold transition ${mode === m ? "bg-white text-brand-900 shadow-[var(--shadow-card)]" : "text-muted hover:text-ink"}`}>
+              {m === "now" ? t.prebook.now : t.prebook.later}
+            </button>
+          ))}
+        </div>
+
+        {scheduled && (
+          <div className="mt-4 space-y-3 rounded-2xl bg-mint/50 p-4">
+            <p className="text-sm text-brand-950">{t.prebook.intro}</p>
+            <label className="block">
+              <span className="text-sm font-semibold text-ink">{t.prebook.when}</span>
+              <input
+                type="datetime-local"
+                value={whenLocal}
+                min={dateToDhakaLocal(new Date(Date.now() + 30 * 60_000))}
+                max={dateToDhakaLocal(new Date(Date.now() + 30 * 86_400_000))}
+                step={300}
+                onChange={(e) => setWhenLocal(e.target.value)}
+                className="mt-1 w-full rounded-xl border-2 border-line bg-white px-3 py-2.5 text-[16px] font-semibold outline-none focus:border-emerald-accent"
+              />
+              <span className="mt-1 block text-xs text-muted">{t.prebook.tz}</span>
+            </label>
+            {scheduleProblem && scheduleProblem !== "INVALID" && <p className="text-xs font-semibold text-red-800">{scheduleProblem === "TOO_FAR" ? t.prebook.tooFar : t.prebook.tooSoon}</p>}
+            <div>
+              <span className="text-sm font-semibold text-ink">{t.prebook.purpose}</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {PURPOSES.map((p) => (
+                  <button key={p} type="button" aria-pressed={purpose === p} onClick={() => setPurpose(p)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${purpose === p ? "bg-brand-800 text-white" : "bg-white text-ink ring-1 ring-line"}`}>
+                    {t.prebook.purposes[p]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="block">
+              <span className="text-sm font-semibold text-ink">{t.prebook.note}</span>
+              <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={t.prebook.notePh} className="mt-1 w-full rounded-xl border-2 border-line bg-white px-3 py-2.5 text-[16px] outline-none focus:border-emerald-accent" />
+            </label>
+          </div>
+        )}
+
+        <h2 className="mt-5 text-lg font-bold text-charcoal">{t.vehicles.title}</h2>
         <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label={t.vehicles.title}>
           {VEHICLE_TYPES.map((v) => {
             const opt = estimate?.options.find((o) => o.vehicleType === v);
@@ -231,6 +308,8 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
           {locale === "bn" ? info.descriptionBn : info.descriptionEn}
           {info.requiresCustomerNid && <span className="ml-1 rounded-full bg-tea/40 px-2 py-0.5 text-[0.68rem] font-semibold text-brand-950">{t.vehicles.nidRequired}</span>}
         </p>
+        {scheduled && vehicle === "MOTORCYCLE" && <p className="mt-1 text-xs font-semibold text-brand-800">{t.prebook.motorcycleFar}</p>}
+        {vehicle === "CNG" && (scheduled || estimate?.isIntercity) && <p className="mt-1 text-xs text-muted">{t.prebook.cngLimit}</p>}
 
         <div className="relative mt-4 space-y-3">
           <span aria-hidden className="absolute top-[2.6rem] left-[1.05rem] h-[calc(100%-5.2rem)] w-px border-l-2 border-dotted border-brand-600/40" />
@@ -318,14 +397,19 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
 
                 <fieldset>
                   <legend className="mb-2 text-sm font-semibold text-charcoal">{t.booking.payment}</legend>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["CASH", "BKASH"] as const).map((m) => (
-                      <label key={m} className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition ${method === m ? "border-brand-700 bg-mint text-brand-900" : "border-line text-ink hover:border-brand-600/40"}`}>
-                        <input type="radio" name="payment" value={m} checked={method === m} onChange={() => setMethod(m)} className="sr-only" />
-                        {m === "CASH" ? t.booking.cash : t.booking.bkash}
-                      </label>
-                    ))}
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["CASH", "BKASH", "SSLCOMMERZ"] as const).map((m) => {
+                      const on = payAvailable[m];
+                      return (
+                        <label key={m} className={`flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2.5 text-center text-xs font-semibold transition sm:text-sm ${!on ? "cursor-not-allowed border-line text-muted opacity-60" : method === m ? "cursor-pointer border-brand-700 bg-mint text-brand-900" : "cursor-pointer border-line text-ink hover:border-brand-600/40"}`}>
+                          <input type="radio" name="payment" value={m} checked={method === m} disabled={!on} onChange={() => setMethod(m)} className="sr-only" />
+                          {m === "CASH" ? t.booking.cash : m === "BKASH" ? t.booking.bkash : t.payment.sslcz}
+                          {!on && <span className="mt-0.5 text-[0.65rem] font-medium">{t.payment.comingSoon}</span>}
+                        </label>
+                      );
+                    })}
                   </div>
+                  {method !== "CASH" && <p className="mt-2 text-xs text-muted">{t.payment.afterTrip}</p>}
                 </fieldset>
               </>
             )}
@@ -337,7 +421,13 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
         {booking ? (
           <div className="rounded-xl bg-mint p-4 text-sm text-brand-950">
             <p className="font-bold">{booking.code} · {vName(booking.vehicleType ?? vehicle)}</p>
-            <p>{t.status[booking.status] ?? booking.status}</p>
+            {booking.scheduledFor ? (
+              <p>
+                {t.prebook.confirmed} {num(new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-GB", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" }).format(new Date(booking.scheduledFor)))} ({t.prebook.tz})
+              </p>
+            ) : (
+              <p>{t.status[booking.status] ?? booking.status}</p>
+            )}
           </div>
         ) : (
           !nidStep && (
@@ -347,7 +437,7 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
               disabled={!selectedOk || submitting}
               className="w-full rounded-2xl bg-brand-800 px-5 py-4 text-base font-bold text-white shadow-[var(--shadow-card)] transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:bg-brand-800/40"
             >
-              {submitting ? "…" : selectedOk ? `${t.vehicles.book} ${vName(vehicle)} · ${formatBDT(selectedOk.fare.totalPoisha, locale)}` : t.booking.findCng}
+              {submitting ? "…" : selectedOk ? `${scheduled ? t.prebook.cta : t.vehicles.book} ${vName(vehicle)} · ${formatBDT(selectedOk.fare.totalPoisha, locale)}` : t.booking.findCng}
             </button>
           )
         )}

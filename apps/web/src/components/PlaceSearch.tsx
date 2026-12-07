@@ -137,6 +137,16 @@ export function PlaceSearch(props: {
                   </div>
                 </div>
               )}
+              <div className="py-1">
+                <p className="px-3 pt-1 pb-1.5 text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{t.places.categories}</p>
+                <div className="flex flex-wrap gap-1.5 px-2">
+                  {(["hospital", "airport", "station", "hotel"] as const).map((k) => (
+                    <button key={k} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setQ(k)} className="rounded-full border border-brand-700/25 bg-white px-3 py-1.5 text-sm font-semibold text-brand-800 hover:bg-mint">
+                      {t.places.cats[k]}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <QuickGroup title={t.places.city} items={CITY_PLACES} name={name} onPick={pickPlace} />
               <QuickGroup title={t.places.tourist} items={TOURIST_PLACES} name={name} onPick={pickPlace} />
               <QuickGroup title={t.places.upazilas} items={UPAZILAS} name={name} onPick={pickPlace} />

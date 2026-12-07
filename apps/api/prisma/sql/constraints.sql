@@ -28,9 +28,14 @@ DO $$ BEGIN
     CHECK ("estimatedFarePoisha" >= 0 AND ("finalFarePoisha" IS NULL OR "finalFarePoisha" >= 0));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+-- A driver must be assigned once a booking is past searching (pre-booked rides have none yet).
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_driver_required_after_search;
+ALTER TABLE bookings ADD CONSTRAINT bookings_driver_required_after_search
+  CHECK (status IN ('SCHEDULED','SEARCHING','CANCELLED') OR "driverId" IS NOT NULL);
+
 DO $$ BEGIN
-  ALTER TABLE bookings ADD CONSTRAINT bookings_driver_required_after_search
-    CHECK (status IN ('SEARCHING','CANCELLED') OR "driverId" IS NOT NULL);
+  ALTER TABLE bookings ADD CONSTRAINT bookings_scheduled_has_time
+    CHECK (status <> 'SCHEDULED' OR "scheduledFor" IS NOT NULL);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN

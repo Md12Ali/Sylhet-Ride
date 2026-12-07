@@ -39,6 +39,18 @@ The platform now offers **Motorcycle**, **Noah** and **Hiace** as well as CNG. E
 - [ ] **Intercity fares** — whether there is a regulated fare or ceiling for hired microbuses; how tolls (e.g. bridge and highway tolls) and return-trip costs should be shown. The demo intercity fares (Noah ৳300 + ৳35/km, Hiace ৳500 + ৳45/km) are examples only.
 - [ ] **Driver hours** — rest rules for long-distance drivers (Sylhet–Dhaka is about 5–6 hours).
 
+### Pre-booking and long-distance motorcycles
+
+- CNG auto-rickshaws are banned from national highways (2015 government order on 22 highways, including Sylhet's, and a later High Court order). The platform therefore keeps **all CNG trips — including pre-bookings — inside Sylhet District**. Confirm with BRTA which roads inside the district CNGs may use (e.g. the Sylhet–Tamabil highway to Jaflong) and restrict routes if needed. *(Blocking for CNG trips that use national highways)*
+- **Pre-booked motorcycles can go anywhere in Bangladesh.** Confirm that commercial motorcycle trips between districts are allowed under the ride-sharing enlistment, and any rules on carrying a pillion passenger over long distances. *(Blocking for intercity motorcycles)*
+- Pre-bookings are confirmed instantly but only offered to drivers 20 minutes (local) or 60 minutes (intercity) before pickup, so a pre-booking is **not a guarantee** that a driver will be found. The cancellation policy and customer messaging must say so.
+
+### Online payments (Nagad, Rocket, cards)
+
+- [ ] **SSLCOMMERZ merchant account** (store ID and password) — gives Nagad, Rocket, Upay, cards and internet banking through one checkout. *(Blocking for those methods)*
+- [ ] Optional direct Nagad merchant API later if fees are lower.
+- Payments are marked paid only after SSLCOMMERZ's Order Validation API confirms the transaction and the exact amount; transactions SSLCOMMERZ flags as risky are held.
+
 ### Customer voter ID (NID) for Noah / Hiace
 
 The app asks customers for their NID number (plus a verified phone) before a Noah or Hiace booking.

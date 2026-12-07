@@ -14,8 +14,11 @@ bookingsRouter.post(
     const body = z
       .object({
         estimateId: z.string().uuid(),
-        paymentMethod: z.enum(["CASH", "BKASH"]),
+        paymentMethod: z.enum(["CASH", "BKASH", "SSLCOMMERZ"]),
         idempotencyKey: z.string().min(8).max(100),
+        scheduledFor: z.coerce.date().optional(),
+        tripPurpose: z.enum(["AIRPORT", "HOSPITAL", "SIGHTSEEING", "OTHER"]).optional(),
+        customerNote: z.string().trim().max(300).optional(),
       })
       .parse(req.body);
     const booking = await createBooking(req.auth!.userId, body);
@@ -23,11 +26,24 @@ bookingsRouter.post(
   }),
 );
 
+/** Upcoming pre-bookings, soonest first. */
+bookingsRouter.get(
+  "/scheduled",
+  ah(async (req, res) => {
+    const rows = await prisma.booking.findMany({
+      where: { customer: { userId: req.auth!.userId }, status: "SCHEDULED" },
+      orderBy: { scheduledFor: "asc" },
+      select: { id: true, code: true, vehicleType: true, scheduledFor: true, tripPurpose: true, pickupAddress: true, dropoffAddress: true, dropoffDistrict: true, estimatedFarePoisha: true, paymentMethod: true },
+    });
+    res.json({ items: rows });
+  }),
+);
+
 bookingsRouter.get(
   "/active",
   ah(async (req, res) => {
     const b = await prisma.booking.findFirst({
-      where: { customer: { userId: req.auth!.userId }, status: { notIn: ["TRIP_COMPLETED", "CANCELLED"] } },
+      where: { customer: { userId: req.auth!.userId }, status: { notIn: ["TRIP_COMPLETED", "CANCELLED", "SCHEDULED"] } },
       select: { id: true },
     });
     res.json({ booking: b ? await bookingViewForCustomer(b.id) : null });

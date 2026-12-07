@@ -9,3 +9,4 @@ export * from "./sylhet-district";
 export * from "./vehicles";
 export * from "./nid";
 export * from "./bd-cities";
+export * from "./schedule";

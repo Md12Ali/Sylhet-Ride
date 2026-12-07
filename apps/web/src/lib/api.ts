@@ -104,6 +104,7 @@ export interface BookingView {
   code: string;
   status: string;
   vehicleType?: VehicleTypeCode;
+  scheduledFor?: string | null;
   estimatedFarePoisha: number;
   driver: null | { name: string | null; vehicle: { registrationNumber: string } | null };
 }

@@ -21,7 +21,7 @@ faresRouter.post(
   "/estimate",
   estimateLimiter,
   ah(async (req, res) => {
-    const body = z.object({ pickup: pointSchema, dropoff: pointSchema }).parse(req.body);
+    const body = z.object({ pickup: pointSchema, dropoff: pointSchema, scheduled: z.boolean().optional() }).parse(req.body);
     let userId: string | undefined;
     const h = req.headers.authorization;
     if (h?.startsWith("Bearer ")) {

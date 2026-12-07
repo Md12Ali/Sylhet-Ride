@@ -194,3 +194,23 @@ test("bangladesh: every district HQ falls in its own district", () => {
   assert.ok(!isInBangladesh({ lat: 22.5726, lng: 88.3639 }), "Kolkata");
   assert.ok(!isInBangladesh({ lat: 25.5788, lng: 91.8933 }), "Shillong");
 });
+
+import { coverageFor, dateToDhakaLocal, dhakaLocalToDate, dispatchLeadMinutes, validateScheduledTime } from "../src/index";
+
+test("pre-booking: coverage by mode, time rules and Bangladesh time", () => {
+  assert.equal(coverageFor("CNG", true), "DISTRICT", "CNG banned on highways, stays in district");
+  assert.equal(coverageFor("MOTORCYCLE", false), "DISTRICT");
+  assert.equal(coverageFor("MOTORCYCLE", true), "NATIONWIDE");
+  assert.equal(coverageFor("NOAH", false), "NATIONWIDE");
+  assert.ok(canTransition("SCHEDULED", "SEARCHING", "SYSTEM"));
+  assert.ok(canTransition("SCHEDULED", "CANCELLED", "CUSTOMER"));
+  assert.ok(!canTransition("SCHEDULED", "DRIVER_ACCEPTED", "DRIVER"));
+  const now = new Date("2026-12-07T10:00:00Z");
+  assert.equal(validateScheduledTime(new Date("2026-12-07T10:10:00Z"), now), "TOO_SOON");
+  assert.equal(validateScheduledTime(new Date("2026-12-07T11:00:00Z"), now), null);
+  assert.equal(validateScheduledTime(new Date("2027-02-01T10:00:00Z"), now), "TOO_FAR");
+  assert.equal(dhakaLocalToDate("2026-12-24T07:30")?.toISOString(), "2026-12-24T01:30:00.000Z");
+  assert.equal(dateToDhakaLocal(new Date("2026-12-24T01:30:00Z")), "2026-12-24T07:30");
+  assert.equal(dhakaLocalToDate("24/12/2026"), null);
+  assert.ok(dispatchLeadMinutes(true) > dispatchLeadMinutes(false));
+});

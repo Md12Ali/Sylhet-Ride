@@ -1,5 +1,5 @@
 import type { FareConfiguration, Prisma, VehicleType } from "@prisma/client";
-import { calculateFare, pointInPolygon, VEHICLE_TYPES, VEHICLES, type FareConfig, type LatLng } from "@sylhet-ride/core";
+import { calculateFare, coverageFor, pointInPolygon, VEHICLE_TYPES, VEHICLES, type FareConfig, type LatLng } from "@sylhet-ride/core";
 import { districtOf } from "@sylhet-ride/core/bangladesh";
 import { defaults } from "../../config.js";
 import { prisma } from "../../lib/prisma.js";
@@ -49,7 +49,8 @@ export type UnavailableReason = "OUTSIDE_COVERAGE" | "NOT_CONFIGURED";
  * - Noah / Hiace: destination can be anywhere in Bangladesh.
  * Each available option is stored as its own single-use estimate.
  */
-export async function createEstimates(params: { pickup: LatLng & { address?: string }; dropoff: LatLng & { address?: string }; userId?: string }) {
+export async function createEstimates(params: { pickup: LatLng & { address?: string }; dropoff: LatLng & { address?: string }; userId?: string; scheduled?: boolean }) {
+  const scheduled = params.scheduled === true;
   const area = await findOperatingArea(params.pickup);
   if (!area) throw new HttpError(422, "OUTSIDE_SERVICE_AREA", "Pickup must be inside Sylhet District.");
 
@@ -64,7 +65,8 @@ export async function createEstimates(params: { pickup: LatLng & { address?: str
   const options = [];
   for (const type of VEHICLE_TYPES) {
     const info = VEHICLES[type];
-    if (info.coverage === "DISTRICT" && !dropInArea) {
+    // Pre-booked motorcycles may go anywhere in Bangladesh; CNG never leaves the district (highway ban).
+    if (coverageFor(type, scheduled) === "DISTRICT" && !dropInArea) {
       options.push({ vehicleType: type, available: false as const, reason: "OUTSIDE_COVERAGE" as UnavailableReason });
       continue;
     }
@@ -79,6 +81,7 @@ export async function createEstimates(params: { pickup: LatLng & { address?: str
         fareConfigurationId: cfg.id,
         vehicleType: type,
         dropoffDistrict: dropDistrict.en,
+        forScheduled: scheduled,
         userId: params.userId,
         pickupLat: params.pickup.lat,
         pickupLng: params.pickup.lng,
@@ -112,6 +115,7 @@ export async function createEstimates(params: { pickup: LatLng & { address?: str
     polyline: route.polyline,
     dropoffDistrict: { en: dropDistrict.en, bn: dropDistrict.bn, division: dropDistrict.division },
     isIntercity: !dropInArea,
+    scheduled,
     options,
     expiresAt,
   };

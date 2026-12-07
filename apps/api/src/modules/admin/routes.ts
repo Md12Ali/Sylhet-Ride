@@ -221,7 +221,7 @@ adminRouter.get(
     ]);
     res.json({
       total,
-      items: items.map((b) => ({ id: b.id, code: b.code, status: b.status, vehicleType: b.vehicleType, dropoffDistrict: b.dropoffDistrict, customer: b.customer.user.name, customerPhone: maskBdMobile(b.customer.user.phone), customerNid: b.customer.nidLast4 ? `•••••• ${b.customer.nidLast4}` : null, driver: b.driver?.user.name ?? null, pickup: b.pickupAddress, dropoff: b.dropoffAddress, fare: b.finalFarePoisha ?? b.estimatedFarePoisha, paymentMethod: b.paymentMethod, paymentStatus: b.payment?.status, cancelReason: b.cancelReason, createdAt: b.createdAt })),
+      items: items.map((b) => ({ id: b.id, code: b.code, status: b.status, vehicleType: b.vehicleType, scheduledFor: b.scheduledFor, tripPurpose: b.tripPurpose, dropoffDistrict: b.dropoffDistrict, customer: b.customer.user.name, customerPhone: maskBdMobile(b.customer.user.phone), customerNid: b.customer.nidLast4 ? `•••••• ${b.customer.nidLast4}` : null, driver: b.driver?.user.name ?? null, pickup: b.pickupAddress, dropoff: b.dropoffAddress, fare: b.finalFarePoisha ?? b.estimatedFarePoisha, paymentMethod: b.paymentMethod, paymentStatus: b.payment?.status, cancelReason: b.cancelReason, createdAt: b.createdAt })),
     });
   }),
 );

@@ -19,13 +19,14 @@ export function splitCommission(grossPoisha: Poisha, rateBps: number): Commissio
   return { grossPoisha, commissionPoisha, driverEarningPoisha: grossPoisha - commissionPoisha, rateBps };
 }
 
-export type PaymentMethod = "CASH" | "BKASH";
+/** CASH is paid to the driver; every other method is collected online into the platform's merchant account. */
+export type PaymentMethod = "CASH" | "BKASH" | "SSLCOMMERZ";
 
 /**
  * Who owes whom after a completed ride.
  * - CASH: the driver holds the whole fare, so the driver owes the platform its commission.
  *   Nothing is recorded as "received" until the driver actually settles it.
- * - BKASH: the platform's merchant account holds the fare, so the platform owes the driver
+ * - BKASH / SSLCOMMERZ (Nagad, Rocket, cards…): the platform's merchant account holds the fare, so the platform owes the driver
  *   their earning, paid through an approved settlement/payout process.
  */
 export function settlementDirection(method: PaymentMethod, split: CommissionSplit) {
