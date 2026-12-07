@@ -2,7 +2,8 @@
  * Browser API client. The access token lives only in memory (not localStorage) to limit
  * exposure to XSS; the refresh token is an httpOnly cookie the page JavaScript can't read.
  */
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+// Empty = same origin (the site proxies /api to the API service). Set NEXT_PUBLIC_API_URL only to call the API directly.
+const API = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 let accessToken: string | null = null;
 

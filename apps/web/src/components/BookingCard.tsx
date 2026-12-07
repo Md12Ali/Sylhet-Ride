@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBDT } from "@sylhet-ride/core";
 import { useI18n } from "@/i18n/I18nProvider";
 import { api, ApiError, isLoggedIn, restoreSession, type BookingView, type Estimate } from "@/lib/api";
-import { POPULAR_PLACES } from "@/lib/places";
+import { isInSylhetDistrict } from "@sylhet-ride/core";
 import type { MapPoint } from "./MapPicker";
+import { PlaceSearch } from "./PlaceSearch";
 
 const MapPicker = dynamic(() => import("./MapPicker"), {
   ssr: false,
@@ -60,6 +61,26 @@ export function BookingCard({ externalDestination }: { externalDestination?: Rou
     return () => clearTimeout(handle);
   }, [pickup, destination, t.common.error]);
 
+  /** Sets a point from GPS or a map tap, checks it is inside Sylhet District, then names it. */
+  const setPointWithName = useCallback(
+    async (field: Field, p: MapPoint, fallback: string) => {
+      if (!isInSylhetDistrict(p)) {
+        setError(t.places.outside);
+        return;
+      }
+      setError(null);
+      const set = field === "pickup" ? setPickup : setDestination;
+      set({ ...p, label: fallback });
+      try {
+        const r = await api<{ name: string | null; context: string | null }>(`/api/places/reverse?lat=${p.lat}&lng=${p.lng}&lang=${locale}`, { auth: false });
+        if (r.name) set((cur) => (cur && cur.lat === p.lat && cur.lng === p.lng ? { ...cur, label: r.name! } : cur));
+      } catch {
+        /* keep the fallback label */
+      }
+    },
+    [locale, t.places.outside],
+  );
+
   const useCurrentLocation = useCallback(() => {
     if (!("geolocation" in navigator)) {
       setError(t.booking.gpsUnavailable);
@@ -70,7 +91,7 @@ export function BookingCard({ externalDestination }: { externalDestination?: Rou
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        setPickup({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: t.booking.current });
+        void setPointWithName("pickup", { lat: pos.coords.latitude, lng: pos.coords.longitude }, t.booking.current);
       },
       (err) => {
         setLocating(false);
@@ -79,22 +100,12 @@ export function BookingCard({ externalDestination }: { externalDestination?: Rou
       },
       { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
     );
-  }, [t]);
+  }, [t, setPointWithName]);
 
   const onMapPick = (p: MapPoint) => {
     const field = picking ?? (!pickup ? "pickup" : "destination");
-    const point = { ...p, label: t.booking.pinned };
-    if (field === "pickup") setPickup(point);
-    else setDestination(point);
+    void setPointWithName(field, p, t.booking.pinned);
     setPicking(null);
-  };
-
-  const selectPlace = (field: Field, id: string) => {
-    const place = POPULAR_PLACES.find((p) => p.id === id);
-    if (!place) return;
-    const point = { lat: place.lat, lng: place.lng, label: locale === "bn" ? place.bn : place.en };
-    if (field === "pickup") setPickup(point);
-    else setDestination(point);
   };
 
   const findCng = async () => {
@@ -156,7 +167,7 @@ export function BookingCard({ externalDestination }: { externalDestination?: Rou
             value={pickup}
             active={picking === "pickup"}
             onPickMap={() => setPicking(picking === "pickup" ? null : "pickup")}
-            onSelectPlace={(id) => selectPlace("pickup", id)}
+            onSelect={setPickup}
             onClear={() => setPickup(null)}
           />
           <PointField
@@ -167,7 +178,7 @@ export function BookingCard({ externalDestination }: { externalDestination?: Rou
             value={destination}
             active={picking === "destination"}
             onPickMap={() => setPicking(picking === "destination" ? null : "destination")}
-            onSelectPlace={(id) => selectPlace("destination", id)}
+            onSelect={setDestination}
             onClear={() => setDestination(null)}
           />
         </div>
@@ -275,10 +286,10 @@ function PointField(props: {
   value: RoutePoint | null;
   active: boolean;
   onPickMap: () => void;
-  onSelectPlace: (id: string) => void;
+  onSelect: (p: RoutePoint) => void;
   onClear: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const id = `field-${props.letter}`;
   return (
     <div className={`relative flex items-center gap-3 rounded-2xl border-2 bg-white px-3 py-2.5 transition ${props.active ? "border-emerald-accent" : "border-line"}`}>
@@ -290,14 +301,7 @@ function PointField(props: {
         {props.value ? (
           <p className="truncate text-sm font-semibold text-charcoal">{props.value.label}</p>
         ) : (
-          <select id={id} defaultValue="" onChange={(e) => e.target.value && props.onSelectPlace(e.target.value)} className="w-full truncate bg-transparent text-sm font-medium text-charcoal outline-none">
-            <option value="" disabled>{props.placeholder}</option>
-            <optgroup label={t.booking.popular}>
-              {POPULAR_PLACES.map((p) => (
-                <option key={p.id} value={p.id}>{locale === "bn" ? p.bn : p.en}</option>
-              ))}
-            </optgroup>
-          </select>
+          <PlaceSearch id={id} placeholder={props.placeholder} onSelect={props.onSelect} />
         )}
       </div>
       {props.value ? (

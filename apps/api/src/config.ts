@@ -23,6 +23,7 @@ const schema = z.object({
   ROUTING_PROVIDER: z.enum(["osrm", "google"]).default("osrm"),
   OSRM_URL: z.string().url().default("https://router.project-osrm.org"),
   GOOGLE_MAPS_SERVER_KEY: z.string().optional().default(""),
+  GEOCODER_URL: z.string().url().default("https://photon.komoot.io"),
 
   BKASH_MODE: z.enum(["sandbox", "production"]).default("sandbox"),
   BKASH_BASE_URL: z.string().url().default("https://tokenized.sandbox.bka.sh/v1.2.0-beta"),
@@ -44,7 +45,8 @@ export const config = parsed.data;
 
 if (config.NODE_ENV === "production") {
   if (config.FIELD_ENCRYPTION_KEY.length < 40) throw new Error("FIELD_ENCRYPTION_KEY is required in production");
-  if (!config.SMS_PROVIDER) throw new Error("An SMS provider is required in production for OTP login");
+  // A live (non-demo) launch cannot run without real SMS for OTP login.
+  if (!config.SMS_PROVIDER && !config.DEMO_MODE) throw new Error("An SMS provider is required in production when DEMO_MODE=false");
 }
 
 export const bkashConfigured = Boolean(

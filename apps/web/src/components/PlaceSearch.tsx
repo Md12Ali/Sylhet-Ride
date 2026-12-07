@@ -1,0 +1,171 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { api } from "@/lib/api";
+import { CITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
+
+export interface PlaceHit {
+  id: string;
+  name: string;
+  context: string | null;
+  lat: number;
+  lng: number;
+  kind: string;
+  source: "gazetteer" | "osm";
+}
+
+/**
+ * Search any place in Sylhet District: built-in upazilas/unions/landmarks plus live
+ * OpenStreetMap results (villages, bazaars, mosques, schools…) from the API.
+ */
+export function PlaceSearch(props: { id: string; placeholder: string; onSelect: (p: { lat: number; lng: number; label: string }) => void }) {
+  const { t, locale } = useI18n();
+  const listId = useId();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [active, setActive] = useState(-1);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => {
+      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  // Debounced search so typing doesn't flood the geocoder.
+  useEffect(() => {
+    setActive(-1);
+    if (q.trim().length < 2) {
+      setHits([]);
+      setNote(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const h = setTimeout(async () => {
+      try {
+        const r = await api<{ results: PlaceHit[]; osmAvailable: boolean }>(`/api/places/search?q=${encodeURIComponent(q.trim())}&lang=${locale}`, { auth: false });
+        if (cancelled) return;
+        setHits(r.results);
+        setNote(r.results.length === 0 ? t.places.noResults : r.osmAvailable ? null : t.places.limited);
+      } catch {
+        if (!cancelled) setNote(t.places.searchError);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(h);
+    };
+  }, [q, locale, t.places]);
+
+  const pickHit = (h: PlaceHit) => {
+    props.onSelect({ lat: h.lat, lng: h.lng, label: h.context ? `${h.name}, ${h.context.split(",")[0]}` : h.name });
+    setQ("");
+    setOpen(false);
+  };
+  const pickPlace = (p: Place) => {
+    props.onSelect({ lat: p.lat, lng: p.lng, label: locale === "bn" ? p.bn : p.en });
+    setOpen(false);
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!hits.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => Math.min(hits.length - 1, a + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(0, a - 1));
+    } else if (e.key === "Enter" && active >= 0) {
+      e.preventDefault();
+      pickHit(hits[active]!);
+    } else if (e.key === "Escape") setOpen(false);
+  };
+
+  const name = (p: Place) => (locale === "bn" ? p.bn : p.en);
+  const showQuick = open && q.trim().length < 2;
+
+  return (
+    <div ref={boxRef} className="relative">
+      <input
+        id={props.id}
+        type="search"
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        autoComplete="off"
+        placeholder={props.placeholder}
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={onKey}
+        className="w-full bg-transparent text-[16px] font-medium text-charcoal outline-none placeholder:text-muted/80"
+      />
+
+      {open && (
+        <div id={listId} role="listbox" className="absolute top-full right-0 -left-10 z-[600] mt-3 max-h-80 overflow-y-auto rounded-2xl bg-white p-2 shadow-[var(--shadow-lift)] ring-1 ring-black/10">
+          {showQuick ? (
+            <>
+              <QuickGroup title={t.places.city} items={CITY_PLACES} name={name} onPick={pickPlace} />
+              <QuickGroup title={t.places.tourist} items={TOURIST_PLACES} name={name} onPick={pickPlace} />
+              <QuickGroup title={t.places.upazilas} items={UPAZILAS} name={name} onPick={pickPlace} />
+              <p className="px-3 pt-2 pb-1 text-xs text-muted">{t.places.typeHint}</p>
+            </>
+          ) : (
+            <>
+              {loading && hits.length === 0 && <p className="px-3 py-3 text-sm text-muted">{t.places.searching}</p>}
+              {hits.map((h, i) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  role="option"
+                  aria-selected={i === active}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickHit(h)}
+                  className={`flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left ${i === active ? "bg-mint" : "hover:bg-surface"}`}
+                >
+                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-surface text-brand-700" aria-hidden>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12zm0-9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z" /></svg>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-charcoal">{h.name}</span>
+                    {h.context && <span className="block truncate text-xs text-muted">{h.context}</span>}
+                  </span>
+                </button>
+              ))}
+              {note && <p className="px-3 py-2 text-xs text-muted">{note}</p>}
+              <p className="px-3 pt-2 pb-1 text-[0.7rem] text-muted/80">{t.places.osmCredit}</p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuickGroup({ title, items, name, onPick }: { title: string; items: Place[]; name: (p: Place) => string; onPick: (p: Place) => void }) {
+  return (
+    <div className="py-1">
+      <p className="px-3 pt-1 pb-1.5 text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{title}</p>
+      <div className="flex flex-wrap gap-1.5 px-2">
+        {items.map((p) => (
+          <button key={p.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)} className="rounded-full bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint">
+            {name(p)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

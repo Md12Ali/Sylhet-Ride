@@ -1,0 +1,31 @@
+# Render Blueprint for Sylhet Ride (demo). The database is external (Neon), set DATABASE_URL in the dashboard.
+services:
+  - type: web
+    name: sylhet-ride-api
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: corepack enable && pnpm install --no-frozen-lockfile && pnpm --filter @sylhet-ride/api exec prisma generate
+    startCommand: pnpm --filter @sylhet-ride/api render:start
+    healthCheckPath: /health
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: DEMO_MODE, value: "true" }
+      - { key: TRUST_PROXY_HOPS, value: "3" }
+      - { key: DATABASE_URL, sync: false }
+      - { key: WEB_ORIGIN, sync: false }
+      - { key: JWT_ACCESS_SECRET, generateValue: true }
+      - { key: JWT_REFRESH_SECRET, generateValue: true }
+      - { key: OTP_HMAC_SECRET, generateValue: true }
+      - { key: FIELD_ENCRYPTION_KEY, sync: false }
+  - type: web
+    name: sylhet-ride
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: corepack enable && pnpm install --no-frozen-lockfile && pnpm --filter @sylhet-ride/web build
+    startCommand: pnpm --filter @sylhet-ride/web start
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: API_INTERNAL_URL, sync: false }

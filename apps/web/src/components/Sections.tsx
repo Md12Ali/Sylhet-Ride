@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import { POPULAR_PLACES, type Place } from "@/lib/places";
+import { CITY_PLACES, TOURIST_PLACES, UPAZILAS, type Place } from "@/lib/places";
 import { LogoMark } from "./Logo";
 
 function SectionHead({ eyebrow, title, subtitle, light }: { eyebrow?: string; title: string; subtitle?: string; light?: boolean }) {
@@ -117,33 +117,43 @@ export function Safety() {
 
 export function Destinations({ onPick }: { onPick: (p: Place) => void }) {
   const { t, locale } = useI18n();
-  const kindLabel: Record<Place["kind"], [string, string]> = {
-    religious: ["Shrine", "মাজার"],
-    transport: ["Transport", "যাতায়াত"],
-    shopping: ["Market", "বাজার"],
-    education: ["Campus", "ক্যাম্পাস"],
-    landmark: ["Landmark", "দর্শনীয়"],
-  };
+  const name = (p: Place) => (locale === "bn" ? p.bn : p.en);
   return (
     <section className="py-20 sm:py-24">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <SectionHead title={t.places.title} subtitle={t.places.subtitle} />
-        <div className="mt-10 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {POPULAR_PLACES.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onPick(p)}
-              className="group rounded-2xl bg-white p-4 text-left shadow-[var(--shadow-card)] ring-1 ring-black/5 transition hover:-translate-y-0.5 hover:ring-brand-600/40"
-            >
-              <span className="text-[0.7rem] font-bold tracking-wide text-brand-700 uppercase">{kindLabel[p.kind][locale === "bn" ? 1 : 0]}</span>
-              <span className="mt-1 block font-semibold leading-snug text-charcoal">{locale === "bn" ? p.bn : p.en}</span>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-muted group-hover:text-brand-700">
-                {t.booking.setDestination} →
-              </span>
+
+        <h3 className="mt-10 text-sm font-bold tracking-wide text-brand-700 uppercase">{t.places.tourist}</h3>
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+          {TOURIST_PLACES.map((p) => (
+            <button key={p.id} type="button" onClick={() => onPick(p)} className="group relative overflow-hidden rounded-2xl bg-brand-900 p-4 text-left text-white shadow-[var(--shadow-card)] transition hover:-translate-y-0.5">
+              <svg aria-hidden className="absolute -right-4 -bottom-6 h-24 w-40 opacity-25" viewBox="0 0 160 96"><path d="M0 96 40 40l22 26 30-50 68 80z" fill="#c7e66b" /></svg>
+              <span className="relative block text-lg font-bold leading-snug">{name(p)}</span>
+              <span className="relative mt-1 block text-xs text-white/70">{locale === "bn" ? p.upazilaBn : p.upazila}</span>
+              <span className="relative mt-4 inline-block text-xs font-semibold text-tea">{t.booking.setDestination} →</span>
             </button>
           ))}
         </div>
+
+        <h3 className="mt-10 text-sm font-bold tracking-wide text-brand-700 uppercase">{t.places.city}</h3>
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+          {CITY_PLACES.map((p) => (
+            <button key={p.id} type="button" onClick={() => onPick(p)} className="rounded-2xl bg-white p-4 text-left shadow-[var(--shadow-card)] ring-1 ring-black/5 transition hover:-translate-y-0.5 hover:ring-brand-600/40">
+              <span className="block font-semibold leading-snug text-charcoal">{name(p)}</span>
+              <span className="mt-2 inline-block text-xs font-semibold text-muted">{t.booking.setDestination} →</span>
+            </button>
+          ))}
+        </div>
+
+        <h3 className="mt-10 text-sm font-bold tracking-wide text-brand-700 uppercase">{t.places.upazilas}</h3>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {UPAZILAS.map((p) => (
+            <button key={p.id} type="button" onClick={() => onPick(p)} className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-ink shadow-[var(--shadow-card)] ring-1 ring-black/5 hover:bg-mint hover:text-brand-900">
+              {name(p)}
+            </button>
+          ))}
+        </div>
+        <p className="mt-4 text-sm text-muted">{t.places.villagesNote}</p>
       </div>
     </section>
   );

@@ -136,3 +136,19 @@ test("geo: location throttle and operating-area polygon", () => {
   assert.ok(pointInPolygon(p, box));
   assert.ok(!pointInPolygon({ lat: 23.81, lng: 90.41 }, box)); // Dhaka
 });
+
+import { isInSylhetDistrict, searchGazetteer, SYLHET_GAZETTEER } from "../src/index";
+
+test("sylhet district: boundary, gazetteer and search", () => {
+  assert.ok(isInSylhetDistrict({ lat: 24.8967, lng: 91.8717 }), "city centre");
+  assert.ok(isInSylhetDistrict({ lat: 25.1634, lng: 92.0175 }), "Jaflong");
+  assert.ok(isInSylhetDistrict({ lat: 24.9253, lng: 92.3679 }), "Zakiganj");
+  assert.ok(!isInSylhetDistrict({ lat: 23.81, lng: 90.41 }), "Dhaka");
+  assert.ok(!isInSylhetDistrict({ lat: 25.57, lng: 91.88 }), "Shillong, India");
+  assert.ok(!isInSylhetDistrict({ lat: 24.48, lng: 91.77 }), "Moulvibazar");
+  for (const p of SYLHET_GAZETTEER) assert.ok(isInSylhetDistrict(p), `${p.en} inside district`);
+  assert.equal(SYLHET_GAZETTEER.filter((p) => p.kind === "upazila").length, 13);
+  assert.equal(searchGazetteer("jaf")[0]?.id, "jaflong");
+  assert.equal(searchGazetteer("বিয়ানী")[0]?.en, "Beanibazar");
+  assert.ok(searchGazetteer("golap").some((p) => p.kind === "union"), "unions of an upazila");
+});

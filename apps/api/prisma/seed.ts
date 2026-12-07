@@ -1,31 +1,23 @@
 /**
  * Development / DEMO seed. Creates:
- *  - a Sylhet City operating area (rough bounding polygon — replace with the approved service boundary)
+ *  - the Sylhet District operating area (all 13 upazilas) — narrow it if the BRTA approval covers less
  *  - an ACTIVE demo fare configuration (clearly flagged isDemo — NOT official fares)
  *  - admin roles and one super-admin user (phone from SEED_ADMIN_PHONE)
  *  - default system settings (demo mode ON)
  */
 import { PrismaClient } from "@prisma/client";
-import { DEMO_COMMISSION_BPS, DEMO_FARE_CONFIG, normaliseBdMobile } from "@sylhet-ride/core";
+import { DEMO_COMMISSION_BPS, DEMO_FARE_CONFIG, normaliseBdMobile, SYLHET_DISTRICT_POLYGON } from "@sylhet-ride/core";
 
 const prisma = new PrismaClient();
 
 async function main() {
+  // Whole of Sylhet District (13 upazilas). Boundary from nuhil/bangladesh-geocode (MIT), simplified.
   const area = await prisma.operatingArea.upsert({
-    where: { name: "Sylhet City" },
-    update: {},
-    create: {
-      name: "Sylhet City",
-      nameBn: "সিলেট শহর",
-      // [lng, lat] — approximate box around Sylhet City Corporation, for development only.
-      polygon: [
-        [91.78, 24.85],
-        [91.95, 24.85],
-        [91.95, 24.98], // reaches Osmani International Airport
-        [91.78, 24.98],
-      ],
-    },
+    where: { name: "Sylhet District" },
+    update: { polygon: SYLHET_DISTRICT_POLYGON, isActive: true },
+    create: { name: "Sylhet District", nameBn: "সিলেট জেলা", polygon: SYLHET_DISTRICT_POLYGON },
   });
+  await prisma.operatingArea.updateMany({ where: { name: { not: "Sylhet District" } }, data: { isActive: false } });
 
   const hasFare = await prisma.fareConfiguration.findFirst({ where: { isActive: true } });
   if (!hasFare) {

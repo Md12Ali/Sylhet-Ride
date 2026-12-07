@@ -12,7 +12,8 @@
     "prisma:migrate": "prisma migrate dev && pnpm db:constraints",
     "prisma:deploy": "prisma migrate deploy && pnpm db:constraints",
     "prisma:seed": "tsx prisma/seed.ts",
-    "db:constraints": "prisma db execute --file prisma/sql/constraints.sql --schema prisma/schema.prisma"
+    "db:constraints": "prisma db execute --file prisma/sql/constraints.sql --schema prisma/schema.prisma",
+    "render:start": "prisma db push --skip-generate && prisma db execute --file prisma/sql/constraints.sql --schema prisma/schema.prisma && tsx prisma/seed.ts && tsx src/server.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
@@ -25,7 +26,10 @@
     "jsonwebtoken": "^9.0.2",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
+    "prisma": "^5.22.0",
     "socket.io": "^4.8.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
@@ -33,9 +37,6 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.7",
-    "@types/node": "^22.0.0",
-    "prisma": "^5.22.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.6.0"
+    "@types/node": "^22.0.0"
   }
 }

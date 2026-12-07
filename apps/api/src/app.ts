@@ -13,10 +13,12 @@ import { driversRouter } from "./modules/drivers/routes.js";
 import { paymentsRouter } from "./modules/payments/routes.js";
 import { adminRouter } from "./modules/admin/routes.js";
 import { publicRouter } from "./modules/public/routes.js";
+import { placesRouter } from "./modules/places/routes.js";
 
 export function createApp() {
   const app = express();
-  app.set("trust proxy", 1); // behind the hosting provider's HTTPS proxy
+  // Number of proxies in front of the API (hosting edge + the website's /api proxy), so rate limits see real client IPs.
+  app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS ?? 1));
   app.disable("x-powered-by");
 
   app.use(helmet());
@@ -31,6 +33,7 @@ export function createApp() {
 
   app.use("/api/auth", authRouter);
   app.use("/api/public", publicRouter);
+  app.use("/api/places", placesRouter);
   app.use("/api/fares", faresRouter);
   app.use("/api/bookings", bookingsRouter);
   app.use("/api/driver", driversRouter);
