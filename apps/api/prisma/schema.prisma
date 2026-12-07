@@ -1,0 +1,757 @@
+// Sylhet Ride — PostgreSQL schema
+// Money: integer poisha (BigInt not needed below ~৳90 trillion; Int max ≈ ৳21 million per row).
+// Phone numbers: normalised E.164 "+8801XXXXXXXXX".
+// Sensitive identity numbers are stored encrypted (AES-256-GCM) plus a last-4 for masked display.
+// Extra constraints Prisma cannot express live in prisma/sql/constraints.sql.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  CUSTOMER
+  DRIVER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum DriverStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  MORE_INFO_REQUIRED
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum DocumentType {
+  NID_FRONT
+  NID_BACK
+  DRIVING_LICENCE
+  PROFILE_PHOTO
+  VEHICLE_REGISTRATION
+  FITNESS_CERTIFICATE
+  TAX_TOKEN
+  ROUTE_PERMIT
+  INSURANCE
+  OTHER
+}
+
+enum DocumentReviewStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum OtpPurpose {
+  LOGIN
+  CHANGE_PHONE
+}
+
+enum BookingStatus {
+  SEARCHING
+  DRIVER_ASSIGNED
+  DRIVER_ACCEPTED
+  DRIVER_ARRIVING
+  DRIVER_ARRIVED
+  TRIP_STARTED
+  TRIP_COMPLETED
+  CANCELLED
+}
+
+enum Actor {
+  CUSTOMER
+  DRIVER
+  ADMIN
+  SYSTEM
+}
+
+enum PaymentMethod {
+  CASH
+  BKASH
+}
+
+enum PaymentStatus {
+  PENDING // created, nothing collected yet
+  INITIATED // bKash checkout created, awaiting customer
+  AWAITING_CASH // trip completed, cash not yet confirmed
+  CASH_CONFIRMED // driver confirmed receiving cash
+  PAID // bKash verified by server-side query
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum TransactionKind {
+  GRANT_TOKEN
+  CREATE
+  EXECUTE
+  QUERY
+  REFUND
+  CALLBACK
+}
+
+enum LedgerEntryType {
+  TRIP_COMMISSION // platform commission on a completed trip
+  DRIVER_EARNING // driver's share on a completed trip
+  COMMISSION_SETTLEMENT // driver paid the platform owed cash commission
+  PAYOUT // platform paid driver for online-paid trips
+  REFUND
+  ADJUSTMENT
+}
+
+enum CommissionStatus {
+  OUTSTANDING
+  SETTLED
+  WAIVED
+  NOT_APPLICABLE
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  PROCESSING
+  COMPLETED
+  REJECTED
+  FAILED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum NotificationChannel {
+  IN_APP
+  SMS
+  PUSH
+  EMAIL
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  NOT_CONFIGURED // provider missing — never reported as sent
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id            String        @id @default(uuid()) @db.Uuid
+  phone         String        @unique // +8801XXXXXXXXX
+  phoneVerified Boolean       @default(false)
+  name          String?
+  email         String?       @unique
+  role          Role          @default(CUSTOMER)
+  status        AccountStatus @default(ACTIVE)
+  locale        String        @default("en") // "en" | "bn"
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+
+  customer          Customer?
+  driver            Driver?
+  adminUser         AdminUser?
+  refreshTokens     RefreshToken[]
+  notifications     Notification[]
+  emergencyContacts EmergencyContact[]
+  complaintsFiled   Complaint[]        @relation("ComplaintReporter")
+  supportMessages   SupportMessage[]
+  auditLogs         AuditLog[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model Customer {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @unique @db.Uuid
+  user             User      @relation(fields: [userId], references: [id])
+  savedLocations   Json      @default("[]") // [{label, lat, lng, address}]
+  ratingAvg        Decimal?  @db.Decimal(3, 2)
+  ratingCount      Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  bookings         Booking[]
+  reviewsWritten   Review[]  @relation("ReviewByCustomer")
+
+  @@map("customers")
+}
+
+model Driver {
+  id                 String       @id @default(uuid()) @db.Uuid
+  userId             String       @unique @db.Uuid
+  user               User         @relation(fields: [userId], references: [id])
+  status             DriverStatus @default(DRAFT)
+  dateOfBirth        DateTime?    @db.Date
+  operatingArea      String?
+  // NID: encrypted at rest, last 4 digits kept for masked display only
+  nidNumberEnc       String?
+  nidLast4           String?      @db.VarChar(4)
+  licenceNumberEnc   String?
+  licenceLast4       String?      @db.VarChar(4)
+  licenceExpiresAt   DateTime?
+  consentGivenAt     DateTime? // informed consent to document collection
+  consentVersion     String?
+  isOnline           Boolean      @default(false)
+  lastLat            Float?
+  lastLng            Float?
+  lastLocationAt     DateTime?
+  ratingAvg          Decimal?     @db.Decimal(3, 2)
+  ratingCount        Int          @default(0)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  documents           DriverDocument[]
+  vehicles            Vehicle[]
+  verificationRecords DriverVerificationRecord[]
+  bookings            Booking[]
+  balance             DriverBalance?
+  payouts             Payout[]
+  ledgerEntries       CommissionLedger[]
+  reviewsReceived     Review[]                   @relation("ReviewOfDriver")
+
+  @@index([status, isOnline])
+  @@index([lastLat, lastLng])
+  @@map("drivers")
+}
+
+model DriverDocument {
+  id           String               @id @default(uuid()) @db.Uuid
+  driverId     String               @db.Uuid
+  driver       Driver               @relation(fields: [driverId], references: [id])
+  type         DocumentType
+  storageKey   String // key in PRIVATE object storage; never a public URL
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  reviewStatus DocumentReviewStatus @default(PENDING)
+  reviewNote   String?
+  expiresAt    DateTime?
+  uploadedAt   DateTime             @default(now())
+  reviewedAt   DateTime?
+  deletedAt    DateTime?
+
+  @@index([driverId, type])
+  @@index([expiresAt])
+  @@map("driver_documents")
+}
+
+model Vehicle {
+  id                 String            @id @default(uuid()) @db.Uuid
+  driverId           String            @db.Uuid
+  driver             Driver            @relation(fields: [driverId], references: [id])
+  registrationNumber String            @unique // e.g. "Sylhet-Tha-11-1234", normalised upper-case
+  colour             String?
+  isActive           Boolean           @default(true)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  documents          VehicleDocument[]
+  bookings           Booking[]
+
+  @@index([driverId])
+  @@map("vehicles")
+}
+
+model VehicleDocument {
+  id           String               @id @default(uuid()) @db.Uuid
+  vehicleId    String               @db.Uuid
+  vehicle      Vehicle              @relation(fields: [vehicleId], references: [id])
+  type         DocumentType
+  storageKey   String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  reviewStatus DocumentReviewStatus @default(PENDING)
+  reviewNote   String?
+  expiresAt    DateTime?
+  uploadedAt   DateTime             @default(now())
+  reviewedAt   DateTime?
+  deletedAt    DateTime?
+
+  @@index([vehicleId, type])
+  @@index([expiresAt])
+  @@map("vehicle_documents")
+}
+
+model OtpVerification {
+  id         String     @id @default(uuid()) @db.Uuid
+  phone      String
+  purpose    OtpPurpose @default(LOGIN)
+  codeHash   String // HMAC-SHA256(code) — never plaintext
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  requestIp  String?
+  createdAt  DateTime   @default(now())
+
+  @@index([phone, createdAt])
+  @@map("otp_verifications")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  user       User      @relation(fields: [userId], references: [id])
+  familyId   String    @db.Uuid // rotation family — reuse of a revoked token revokes the family
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?   @db.Uuid
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model DriverVerificationRecord {
+  id          String       @id @default(uuid()) @db.Uuid
+  driverId    String       @db.Uuid
+  driver      Driver       @relation(fields: [driverId], references: [id])
+  fromStatus  DriverStatus
+  toStatus    DriverStatus
+  reviewerId  String?      @db.Uuid // admin user id
+  note        String?
+  createdAt   DateTime     @default(now())
+
+  @@index([driverId, createdAt])
+  @@map("driver_verification_records")
+}
+
+// ───────────────────────────── Rides ─────────────────────────────
+
+model OperatingArea {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @unique
+  nameBn    String?
+  polygon   Json // GeoJSON-style [[lng, lat], ...]
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  fareConfigurations FareConfiguration[]
+  bookings  Booking[]
+
+  @@map("operating_areas")
+}
+
+model FareConfiguration {
+  id                     String         @id @default(uuid()) @db.Uuid
+  name                   String
+  operatingAreaId        String?        @db.Uuid
+  operatingArea          OperatingArea? @relation(fields: [operatingAreaId], references: [id])
+  baseFarePoisha         Int
+  perKmPoisha            Int
+  minimumFarePoisha      Int
+  includedKm             Decimal        @default(0) @db.Decimal(6, 2)
+  waitingChargeEnabled   Boolean        @default(false)
+  waitingPerMinutePoisha Int            @default(0)
+  freeWaitingMinutes     Int            @default(0)
+  roundingStepPoisha     Int            @default(100)
+  additionalCharges      Json           @default("[]")
+  commissionBps          Int            @default(1000)
+  isActive               Boolean        @default(false)
+  isDemo                 Boolean        @default(true) // demo rates — NOT official fares
+  legalReference         String? // e.g. official notice the rates are based on
+  version                Int            @default(1)
+  createdById            String?        @db.Uuid
+  createdAt              DateTime       @default(now())
+  activatedAt            DateTime?
+  fareEstimates          FareEstimate[]
+
+  @@index([operatingAreaId, isActive])
+  @@map("fare_configurations")
+}
+
+model FareEstimate {
+  id                  String            @id @default(uuid()) @db.Uuid
+  fareConfigurationId String            @db.Uuid
+  fareConfiguration   FareConfiguration @relation(fields: [fareConfigurationId], references: [id])
+  userId              String?           @db.Uuid
+  pickupLat           Float
+  pickupLng           Float
+  pickupAddress       String?
+  dropoffLat          Float
+  dropoffLng          Float
+  dropoffAddress      String?
+  routeDistanceMeters Int
+  routeDurationSec    Int
+  routeProvider       String
+  routePolyline       String?
+  breakdown           Json
+  totalPoisha         Int
+  expiresAt           DateTime
+  createdAt           DateTime          @default(now())
+  booking             Booking?
+
+  @@map("fare_estimates")
+}
+
+model Booking {
+  id                 String         @id @default(uuid()) @db.Uuid
+  code               String         @unique // short human-friendly reference, e.g. SR-7K3Q9P
+  customerId         String         @db.Uuid
+  customer           Customer       @relation(fields: [customerId], references: [id])
+  driverId           String?        @db.Uuid
+  driver             Driver?        @relation(fields: [driverId], references: [id])
+  vehicleId          String?        @db.Uuid
+  vehicle            Vehicle?       @relation(fields: [vehicleId], references: [id])
+  operatingAreaId    String?        @db.Uuid
+  operatingArea      OperatingArea? @relation(fields: [operatingAreaId], references: [id])
+  fareEstimateId     String         @unique @db.Uuid // one estimate → at most one booking
+  fareEstimate       FareEstimate   @relation(fields: [fareEstimateId], references: [id])
+  status             BookingStatus  @default(SEARCHING)
+  paymentMethod      PaymentMethod
+  idempotencyKey     String // client-generated; prevents duplicate bookings on retry
+  pickupLat          Float
+  pickupLng          Float
+  pickupAddress      String?
+  dropoffLat         Float
+  dropoffLng         Float
+  dropoffAddress     String?
+  estimatedFarePoisha Int
+  finalFarePoisha    Int?
+  finalBreakdown     Json?
+  fareChangeApprovedAt DateTime? // customer approval required for any change from estimate
+  commissionBps      Int?
+  requestExpiresAt   DateTime // stop searching after this
+  acceptedAt         DateTime?
+  arrivedAt          DateTime?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  cancelledAt        DateTime?
+  cancelledBy        Actor?
+  cancelReason       String?
+  shareToken         String?        @unique // trip-sharing link token, revoked on completion
+  version            Int            @default(0) // optimistic concurrency
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  statusHistory  BookingStatusHistory[]
+  locations      RideLocation[]
+  payment        Payment?
+  ledgerEntries  CommissionLedger[]
+  reviews        Review[]
+  complaints     Complaint[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([status, createdAt])
+  @@index([driverId, status])
+  @@index([customerId, createdAt])
+  @@map("bookings")
+}
+
+model BookingStatusHistory {
+  id         String         @id @default(uuid()) @db.Uuid
+  bookingId  String         @db.Uuid
+  booking    Booking        @relation(fields: [bookingId], references: [id])
+  fromStatus BookingStatus?
+  toStatus   BookingStatus
+  actor      Actor
+  actorId    String?        @db.Uuid
+  note       String?
+  createdAt  DateTime       @default(now())
+
+  @@index([bookingId, createdAt])
+  @@map("booking_status_history")
+}
+
+model RideLocation {
+  id         BigInt   @id @default(autoincrement())
+  bookingId  String   @db.Uuid
+  booking    Booking  @relation(fields: [bookingId], references: [id])
+  driverId   String   @db.Uuid
+  lat        Float
+  lng        Float
+  accuracyM  Float?
+  headingDeg Float?
+  recordedAt DateTime // device time
+  receivedAt DateTime @default(now())
+
+  @@index([bookingId, recordedAt])
+  @@map("ride_locations")
+}
+
+// ───────────────────────────── Money ─────────────────────────────
+
+model Payment {
+  id             String               @id @default(uuid()) @db.Uuid
+  bookingId      String               @unique @db.Uuid // one payment record per booking
+  booking        Booking              @relation(fields: [bookingId], references: [id])
+  method         PaymentMethod
+  status         PaymentStatus        @default(PENDING)
+  amountPoisha   Int
+  currency       String               @default("BDT")
+  isSandbox      Boolean              @default(true)
+  gatewayPaymentId String?            @unique // bKash paymentID
+  gatewayTrxId   String?              @unique // bKash trxID — unique prevents reuse
+  merchantInvoice String              @unique
+  idempotencyKey String               @unique
+  paidAt         DateTime?
+  cashConfirmedAt DateTime?
+  cashConfirmedBy String?             @db.Uuid
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  transactions   PaymentTransaction[]
+  refunds        Refund[]
+
+  @@index([status, method])
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id          String          @id @default(uuid()) @db.Uuid
+  paymentId   String?         @db.Uuid
+  payment     Payment?        @relation(fields: [paymentId], references: [id])
+  kind        TransactionKind
+  requestBody Json? // secrets stripped before storage
+  responseBody Json?
+  httpStatus  Int?
+  statusCode  String? // gateway statusCode
+  success     Boolean
+  createdAt   DateTime        @default(now())
+
+  @@index([paymentId, createdAt])
+  @@map("payment_transactions")
+}
+
+model CommissionLedger {
+  id               String           @id @default(uuid()) @db.Uuid
+  driverId         String           @db.Uuid
+  driver           Driver           @relation(fields: [driverId], references: [id])
+  bookingId        String?          @db.Uuid
+  booking          Booking?         @relation(fields: [bookingId], references: [id])
+  type             LedgerEntryType
+  paymentMethod    PaymentMethod?
+  grossPoisha      Int              @default(0)
+  commissionPoisha Int              @default(0)
+  driverEarningPoisha Int           @default(0)
+  // signed effect on the driver's balance: + means platform owes driver, − means driver owes platform
+  balanceDeltaPoisha Int
+  commissionStatus CommissionStatus @default(NOT_APPLICABLE)
+  note             String?
+  createdById      String?          @db.Uuid
+  createdAt        DateTime         @default(now())
+
+  @@unique([bookingId, type]) // a trip can only be booked into the ledger once
+  @@index([driverId, createdAt])
+  @@map("commission_ledger")
+}
+
+model DriverBalance {
+  driverId       String   @id @db.Uuid
+  driver         Driver   @relation(fields: [driverId], references: [id])
+  // + platform owes driver; − driver owes platform (outstanding cash commission)
+  balancePoisha  Int      @default(0)
+  updatedAt      DateTime @updatedAt
+
+  @@map("driver_balances")
+}
+
+model Payout {
+  id           String       @id @default(uuid()) @db.Uuid
+  driverId     String       @db.Uuid
+  driver       Driver       @relation(fields: [driverId], references: [id])
+  amountPoisha Int
+  status       PayoutStatus @default(PENDING)
+  method       String // e.g. "BANK", "BKASH_DISBURSEMENT" — only approved channels
+  reference    String?
+  createdById  String?      @db.Uuid
+  createdAt    DateTime     @default(now())
+  completedAt  DateTime?
+
+  @@index([driverId, status])
+  @@map("payouts")
+}
+
+model Refund {
+  id             String       @id @default(uuid()) @db.Uuid
+  paymentId      String       @db.Uuid
+  payment        Payment      @relation(fields: [paymentId], references: [id])
+  amountPoisha   Int
+  reason         String
+  status         RefundStatus @default(REQUESTED)
+  gatewayRefundTrxId String?  @unique
+  idempotencyKey String       @unique
+  requestedById  String?      @db.Uuid
+  approvedById   String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+
+  @@index([paymentId])
+  @@map("refunds")
+}
+
+// ───────────────────────────── Trust & support ─────────────────────────────
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @db.Uuid
+  booking    Booking  @relation(fields: [bookingId], references: [id])
+  authorRole Role // CUSTOMER rates driver, DRIVER rates customer
+  customerId String?  @db.Uuid
+  customer   Customer? @relation("ReviewByCustomer", fields: [customerId], references: [id])
+  driverId   String?  @db.Uuid
+  driver     Driver?  @relation("ReviewOfDriver", fields: [driverId], references: [id])
+  rating     Int // 1..5 (CHECK constraint in constraints.sql)
+  comment    String?
+  isHidden   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@unique([bookingId, authorRole])
+  @@map("reviews")
+}
+
+model Complaint {
+  id          String          @id @default(uuid()) @db.Uuid
+  reporterId  String          @db.Uuid
+  reporter    User            @relation("ComplaintReporter", fields: [reporterId], references: [id])
+  bookingId   String?         @db.Uuid
+  booking     Booking?        @relation(fields: [bookingId], references: [id])
+  category    String // SAFETY, FARE, BEHAVIOUR, PAYMENT, OTHER
+  description String
+  isSafety    Boolean         @default(false)
+  status      ComplaintStatus @default(OPEN)
+  assignedTo  String?         @db.Uuid
+  resolution  String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  messages    SupportMessage[]
+
+  @@index([status, isSafety, createdAt])
+  @@map("complaints")
+}
+
+model SupportMessage {
+  id          String     @id @default(uuid()) @db.Uuid
+  complaintId String?    @db.Uuid
+  complaint   Complaint? @relation(fields: [complaintId], references: [id])
+  authorId    String     @db.Uuid
+  author      User       @relation(fields: [authorId], references: [id])
+  body        String
+  isInternal  Boolean    @default(false) // staff-only note
+  createdAt   DateTime   @default(now())
+
+  @@index([complaintId, createdAt])
+  @@map("support_messages")
+}
+
+model Notification {
+  id        String              @id @default(uuid()) @db.Uuid
+  userId    String              @db.Uuid
+  user      User                @relation(fields: [userId], references: [id])
+  channel   NotificationChannel
+  status    NotificationStatus  @default(QUEUED)
+  template  String // e.g. BOOKING_ACCEPTED
+  title     String
+  body      String
+  data      Json?
+  provider  String?
+  error     String?
+  readAt    DateTime?
+  sentAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model EmergencyContact {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id])
+  name      String
+  phone     String
+  relation  String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("emergency_contacts")
+}
+
+// ───────────────────────────── Admin ─────────────────────────────
+
+model AdminRole {
+  id          String      @id @default(uuid()) @db.Uuid
+  name        String      @unique // SUPER_ADMIN, VERIFIER, FINANCE, SUPPORT, OPERATIONS
+  permissions String[] // e.g. ["drivers:review", "fares:write"]
+  createdAt   DateTime    @default(now())
+  adminUsers  AdminUser[]
+
+  @@map("admin_roles")
+}
+
+model AdminUser {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @unique @db.Uuid
+  user      User      @relation(fields: [userId], references: [id])
+  roleId    String    @db.Uuid
+  role      AdminRole @relation(fields: [roleId], references: [id])
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+
+  @@map("admin_users")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @db.Uuid
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String // e.g. "fare_config.activate", "driver.approve", "document.view"
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key         String   @id // e.g. "demo_mode", "maintenance_mode", "acceptance_timeout_sec"
+  value       Json
+  description String?
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model IdempotencyRecord {
+  key        String   @id // scope:userId:clientKey
+  response   Json?
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}

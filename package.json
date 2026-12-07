@@ -1,0 +1,19 @@
+{
+  "name": "sylhet-ride",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sylhet Ride — CNG auto-rickshaw booking platform (website, API, admin, mobile apps)",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @sylhet-ride/api dev",
+    "dev:web": "pnpm --filter @sylhet-ride/web dev",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:up": "docker compose up -d db",
+    "db:migrate": "pnpm --filter @sylhet-ride/api prisma:migrate",
+    "db:seed": "pnpm --filter @sylhet-ride/api prisma:seed"
+  }
+}

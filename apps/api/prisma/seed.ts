@@ -1,0 +1,88 @@
+/**
+ * Development / DEMO seed. Creates:
+ *  - a Sylhet City operating area (rough bounding polygon — replace with the approved service boundary)
+ *  - an ACTIVE demo fare configuration (clearly flagged isDemo — NOT official fares)
+ *  - admin roles and one super-admin user (phone from SEED_ADMIN_PHONE)
+ *  - default system settings (demo mode ON)
+ */
+import { PrismaClient } from "@prisma/client";
+import { DEMO_COMMISSION_BPS, DEMO_FARE_CONFIG, normaliseBdMobile } from "@sylhet-ride/core";
+
+const prisma = new PrismaClient();
+
+async function main() {
+  const area = await prisma.operatingArea.upsert({
+    where: { name: "Sylhet City" },
+    update: {},
+    create: {
+      name: "Sylhet City",
+      nameBn: "সিলেট শহর",
+      // [lng, lat] — approximate box around Sylhet City Corporation, for development only.
+      polygon: [
+        [91.78, 24.85],
+        [91.95, 24.85],
+        [91.95, 24.98], // reaches Osmani International Airport
+        [91.78, 24.98],
+      ],
+    },
+  });
+
+  const hasFare = await prisma.fareConfiguration.findFirst({ where: { isActive: true } });
+  if (!hasFare) {
+    await prisma.fareConfiguration.create({
+      data: {
+        name: "DEMO fares — not official",
+        operatingAreaId: null,
+        baseFarePoisha: DEMO_FARE_CONFIG.baseFarePoisha,
+        perKmPoisha: DEMO_FARE_CONFIG.perKmPoisha,
+        minimumFarePoisha: DEMO_FARE_CONFIG.minimumFarePoisha,
+        roundingStepPoisha: DEMO_FARE_CONFIG.roundingStepPoisha,
+        commissionBps: DEMO_COMMISSION_BPS,
+        isActive: true,
+        isDemo: true,
+        activatedAt: new Date(),
+      },
+    });
+  }
+
+  const roles = {
+    SUPER_ADMIN: ["*"],
+    VERIFIER: ["dashboard:read", "drivers:read", "drivers:review"],
+    FINANCE: ["dashboard:read", "finance:read", "finance:write", "bookings:read"],
+    SUPPORT: ["dashboard:read", "bookings:read", "bookings:write", "drivers:read"],
+    OPERATIONS: ["dashboard:read", "fares:read", "fares:write", "settings:write", "bookings:read"],
+  };
+  for (const [name, permissions] of Object.entries(roles)) {
+    await prisma.adminRole.upsert({ where: { name }, update: { permissions }, create: { name, permissions } });
+  }
+
+  const adminPhone = process.env.SEED_ADMIN_PHONE ? normaliseBdMobile(process.env.SEED_ADMIN_PHONE) : null;
+  if (adminPhone) {
+    const user = await prisma.user.upsert({ where: { phone: adminPhone }, update: { role: "ADMIN" }, create: { phone: adminPhone, role: "ADMIN", name: "Admin", phoneVerified: false } });
+    const role = await prisma.adminRole.findUniqueOrThrow({ where: { name: "SUPER_ADMIN" } });
+    await prisma.adminUser.upsert({ where: { userId: user.id }, update: {}, create: { userId: user.id, roleId: role.id } });
+    console.log(`Super-admin set up for ${adminPhone}. Log in with an OTP to that number.`);
+  } else {
+    console.log("Set SEED_ADMIN_PHONE=01XXXXXXXXX to create the first admin.");
+  }
+
+  const settings: Record<string, unknown> = {
+    demo_mode: true,
+    maintenance_mode: false,
+    acceptance_countdown_sec: 30,
+    booking_search_timeout_sec: 300,
+    match_radius_m: 3000,
+    support_info: { phone: null, email: null, note: "PLACEHOLDER — add real support contact details before launch" },
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    await prisma.systemSetting.upsert({ where: { key }, update: {}, create: { key, value: value as object } });
+  }
+  console.log(`Seeded operating area ${area.name}, demo fares and settings.`);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(() => prisma.$disconnect());
