@@ -25,6 +25,9 @@ export function PlaceSearch(props: {
   onSelect: (p: { lat: number; lng: number; label: string }) => void;
   /** "bd" = anywhere in Bangladesh (Noah / Hiace destinations). */
   scope?: "sylhet" | "bd";
+  /** Pickup only: shows a "Current location" row at the top, as Uber / Bolt do. */
+  onUseCurrent?: () => void;
+  autoFocus?: boolean;
 }) {
   const scope = props.scope ?? "sylhet";
   const { t, locale } = useI18n();
@@ -118,11 +121,28 @@ export function PlaceSearch(props: {
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={onKey}
+        autoFocus={props.autoFocus}
         className="w-full bg-transparent text-[16px] font-medium text-charcoal outline-none placeholder:text-muted/80"
       />
 
       {open && (
         <div id={listId} role="listbox" className="absolute top-full right-0 -left-10 z-[600] mt-3 max-h-80 overflow-y-auto rounded-2xl bg-white p-2 shadow-[var(--shadow-lift)] ring-1 ring-black/10">
+          {props.onUseCurrent && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setOpen(false);
+                props.onUseCurrent!();
+              }}
+              className="mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-mint"
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-blue-600 text-white" aria-hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3 3 10.5l7.5 2.9L13.4 21z" /></svg>
+              </span>
+              <span className="text-sm font-semibold text-charcoal">{t.booking.useCurrent}</span>
+            </button>
+          )}
           {showQuick ? (
             <>
               {scope === "bd" && (

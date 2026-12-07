@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { useEffect, useRef } from "react";
+import { Circle, CircleMarker, MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { SYLHET_CENTER } from "@/lib/places";
@@ -9,6 +9,11 @@ import { SYLHET_CENTER } from "@/lib/places";
 export interface MapPoint {
   lat: number;
   lng: number;
+}
+
+/** The phone's own GPS fix, shown as a blue dot like Uber / Bolt. */
+export interface UserLocation extends MapPoint {
+  accuracy: number;
 }
 
 function pin(color: string, letter: string) {
@@ -48,13 +53,54 @@ function ClickHandler({ onPick }: { onPick?: (p: MapPoint) => void }) {
   return null;
 }
 
-function FitBounds({ points }: { points: MapPoint[] }) {
+function FitBounds({ points, user }: { points: MapPoint[]; user: UserLocation | null }) {
   const map = useMap();
+  // Only refit when the points actually move (not on every re-render).
+  const key = points.map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join("|");
   useEffect(() => {
-    if (points.length === 1) map.setView([points[0]!.lat, points[0]!.lng], 15);
-    if (points.length > 1) map.fitBounds(L.latLngBounds(points.map((p) => [p.lat, p.lng])), { padding: [40, 40] });
-  }, [map, points]);
+    if (points.length === 1) map.setView([points[0]!.lat, points[0]!.lng], 16);
+    else if (points.length > 1) map.fitBounds(L.latLngBounds(points.map((p) => [p.lat, p.lng])), { padding: [40, 40] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, key]);
+  // No pickup yet but we know where the user is: centre on them once.
+  const centred = useRef(false);
+  useEffect(() => {
+    if (user && points.length === 0 && !centred.current) {
+      centred.current = true;
+      map.setView([user.lat, user.lng], 16);
+    }
+  }, [map, user, points.length]);
   return null;
+}
+
+/** Round "go to my location" button in the map corner. */
+function RecenterButton({ user, onLocate, label }: { user: UserLocation | null; onLocate?: () => void; label: string }) {
+  const map = useMap();
+  const boxRef = useRef<HTMLDivElement>(null);
+  // Stop taps on the button from also counting as a map tap (which would move a pin).
+  useEffect(() => {
+    if (boxRef.current) L.DomEvent.disableClickPropagation(boxRef.current);
+  }, []);
+  return (
+    <div ref={boxRef} className="leaflet-bottom leaflet-right">
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          if (user) map.setView([user.lat, user.lng], 17);
+          onLocate?.();
+        }}
+        className="leaflet-control mr-3 mb-3 grid size-11 place-items-center rounded-full bg-white text-brand-800 shadow-[var(--shadow-lift)] ring-1 ring-black/10"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+          <circle cx="12" cy="12" r="3.5" fill="currentColor" />
+          <circle cx="12" cy="12" r="7.5" />
+          <path d="M12 1.5v3m0 15v3M1.5 12h3m15 0h3" strokeLinecap="round" />
+        </svg>
+      </button>
+    </div>
+  );
 }
 
 export default function MapPicker(props: {
@@ -62,9 +108,21 @@ export default function MapPicker(props: {
   destination: MapPoint | null;
   polyline: string | null;
   onPick?: (p: MapPoint) => void;
+  /** Called when the A or B pin is dragged to a new spot. */
+  onDrag?: (field: "pickup" | "destination", p: MapPoint) => void;
+  user?: UserLocation | null;
+  onLocate?: () => void;
+  locateLabel?: string;
   className?: string;
 }) {
   const points = [props.pickup, props.destination].filter(Boolean) as MapPoint[];
+  const user = props.user ?? null;
+  const dragEnd = (field: "pickup" | "destination") => ({
+    dragend: (e: L.LeafletEvent) => {
+      const ll = (e.target as L.Marker).getLatLng();
+      props.onDrag?.(field, { lat: ll.lat, lng: ll.lng });
+    },
+  });
   return (
     <MapContainer center={[SYLHET_CENTER.lat, SYLHET_CENTER.lng]} zoom={13} scrollWheelZoom={false} className={props.className ?? "h-72 w-full"}>
       <TileLayer
@@ -72,9 +130,16 @@ export default function MapPicker(props: {
         attribution={process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ?? "&copy; OpenStreetMap contributors"}
       />
       <ClickHandler onPick={props.onPick} />
-      <FitBounds points={points} />
-      {props.pickup && <Marker position={[props.pickup.lat, props.pickup.lng]} icon={pickupIcon} />}
-      {props.destination && <Marker position={[props.destination.lat, props.destination.lng]} icon={dropIcon} />}
+      <FitBounds points={points} user={user} />
+      {user && (
+        <>
+          {user.accuracy < 2000 && <Circle center={[user.lat, user.lng]} radius={user.accuracy} pathOptions={{ color: "#2563eb", weight: 1, fillColor: "#3b82f6", fillOpacity: 0.12 }} />}
+          <CircleMarker center={[user.lat, user.lng]} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }} />
+        </>
+      )}
+      {props.pickup && <Marker position={[props.pickup.lat, props.pickup.lng]} icon={pickupIcon} draggable={Boolean(props.onDrag)} eventHandlers={dragEnd("pickup")} zIndexOffset={1000} />}
+      {props.destination && <Marker position={[props.destination.lat, props.destination.lng]} icon={dropIcon} draggable={Boolean(props.onDrag)} eventHandlers={dragEnd("destination")} />}
+      <RecenterButton user={user} onLocate={props.onLocate} label={props.locateLabel ?? "My location"} />
       {props.polyline && <Polyline positions={decodePolyline(props.polyline)} pathOptions={{ color: "#059660", weight: 5, opacity: 0.85 }} />}
     </MapContainer>
   );

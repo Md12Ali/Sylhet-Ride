@@ -18,13 +18,13 @@ import {
 } from "../src/index";
 
 test("phone: normalises all common Bangladesh formats to +8801XXXXXXXXX", () => {
-  for (const input of ["01712345678", "+8801712345678", "8801712345678", "008801712345678", "017-1234 5678", "০১৭১২৩৪৫৬৭৮"]) {
+  for (const input of ["01712345678", "+8801712345678", "8801712345678", "008801712345678", "017-1234 5678", "০১৭১২৩৪৫৬৭৮", "1712345678", "171 234 5678", "১৭১২৩৪৫৬৭৮"]) {
     assert.equal(normaliseBdMobile(input), "+8801712345678", input);
   }
 });
 
 test("phone: rejects invalid operators, lengths and junk", () => {
-  for (const input of ["01212345678", "0171234567", "017123456789", "+447700900123", "abc", "", "01712a45678"]) {
+  for (const input of ["01212345678", "0171234567", "017123456789", "+447700900123", "abc", "", "01712a45678", "1212345678", "171234567"]) {
     assert.equal(normaliseBdMobile(input), null, input);
   }
 });

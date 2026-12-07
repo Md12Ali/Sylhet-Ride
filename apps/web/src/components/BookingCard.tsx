@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { coverageFor, dateToDhakaLocal, dhakaLocalToDate, formatBDT, isInSylhetDistrict, normaliseNid, validateScheduledTime, VEHICLES, VEHICLE_TYPES } from "@sylhet-ride/core";
 import { useI18n } from "@/i18n/I18nProvider";
 import { api, ApiError, isLoggedIn, restoreSession, type BookingView, type CustomerMe, type Estimate, type VehicleTypeCode } from "@/lib/api";
-import type { MapPoint } from "./MapPicker";
+import type { MapPoint, UserLocation } from "./MapPicker";
 import { PlaceSearch } from "./PlaceSearch";
 import { VehicleIcon } from "./VehicleIcon";
 
@@ -36,6 +36,10 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
   const [destination, setDestination] = useState<RoutePoint | null>(null);
   const [picking, setPicking] = useState<Field | null>(null);
   const [locating, setLocating] = useState(false);
+  const [userLoc, setUserLoc] = useState<UserLocation | null>(null);
+  const [gpsNote, setGpsNote] = useState<string | null>(null);
+  const [pickupFromGps, setPickupFromGps] = useState(false);
+  const pickupRef = useRef<RoutePoint | null>(null);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +55,7 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
   const [nidStep, setNidStep] = useState<CustomerMe | null>(null);
   const idempotencyKeys = useRef<Record<string, string>>({});
 
+  pickupRef.current = pickup;
   const info = VEHICLES[vehicle];
   const scheduled = mode === "later";
   const nationwide = coverageFor(vehicle, scheduled) === "NATIONWIDE";
@@ -127,7 +132,35 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
     [locale, nationwide, t.places.outside],
   );
 
+  /**
+   * Uber / Bolt style: a GPS fix always moves the blue "you are here" dot.
+   * It becomes the pickup when asked to (button) or when no pickup is set yet (app just opened).
+   */
+  const applyFix = useCallback(
+    (pos: GeolocationPosition, makePickup: boolean) => {
+      const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setUserLoc({ ...p, accuracy: pos.coords.accuracy });
+      if (!makePickup) return;
+      if (!isInSylhetDistrict(p)) {
+        setGpsNote(t.booking.gpsOutside);
+        return;
+      }
+      setGpsNote(null);
+      setPickupFromGps(true);
+      void setPointWithName("pickup", p, t.booking.current);
+    },
+    [t, setPointWithName],
+  );
+
+  // The live GPS watch below is started once; this ref keeps it using the latest language and settings.
+  const applyFixRef = useRef(applyFix);
+  applyFixRef.current = applyFix;
+
   const useCurrentLocation = useCallback(() => {
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setError(t.booking.gpsInsecure);
+      return;
+    }
     if (!("geolocation" in navigator)) {
       setError(t.booking.gpsUnavailable);
       return;
@@ -137,21 +170,58 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        void setPointWithName("pickup", { lat: pos.coords.latitude, lng: pos.coords.longitude }, t.booking.current);
+        applyFix(pos, true);
       },
       (err) => {
         setLocating(false);
         setError(err.code === err.PERMISSION_DENIED ? t.booking.gpsDenied : t.booking.gpsUnavailable);
         setPicking("pickup");
       },
-      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 10_000 },
     );
-  }, [t, setPointWithName]);
+  }, [t, applyFix]);
+
+  // On open: find the customer straight away and keep the blue dot live while the page is open.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.isSecureContext || !("geolocation" in navigator)) return;
+    let watchId: number | null = null;
+    let first = true;
+    let stopped = false;
+    const start = () => {
+      if (stopped) return;
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          // First fix fills the pickup if the customer hasn't chosen one yet.
+          applyFixRef.current(pos, first && !pickupRef.current);
+          first = false;
+        },
+        () => undefined, // silent on open; the button shows errors when pressed
+        { enableHighAccuracy: true, timeout: 20_000, maximumAge: 10_000 },
+      );
+    };
+    // Don't nag people who already said no; everyone else gets the normal browser prompt.
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" as PermissionName })
+        .then((st) => (st.state === "denied" ? undefined : start()))
+        .catch(start);
+    } else start();
+    return () => {
+      stopped = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onMapPick = (p: MapPoint) => {
     const field = picking ?? (!pickup ? "pickup" : "destination");
+    if (field === "pickup") setPickupFromGps(false);
     void setPointWithName(field, p, t.booking.pinned);
     setPicking(null);
+  };
+  const onPinDrag = (field: Field, p: MapPoint) => {
+    if (field === "pickup") setPickupFromGps(false);
+    void setPointWithName(field, p, t.booking.pinned);
   };
 
   const selected = estimate?.options.find((o) => o.vehicleType === vehicle);
@@ -322,8 +392,15 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
             active={picking === "pickup"}
             scope="sylhet"
             onPickMap={() => setPicking(picking === "pickup" ? null : "pickup")}
-            onSelect={setPickup}
-            onClear={() => setPickup(null)}
+            onSelect={(p) => {
+              setPickupFromGps(false);
+              setPickup(p);
+            }}
+            onClear={() => {
+              setPickupFromGps(false);
+              setPickup(null);
+            }}
+            onUseCurrent={useCurrentLocation}
           />
           <PointField
             letter="B"
@@ -346,10 +423,27 @@ export function BookingCard({ externalDestination, externalVehicle }: { external
           </svg>
           {locating ? t.booking.locating : t.booking.useCurrent}
         </button>
+        {userLoc && pickupFromGps && pickup && (
+          <p className="mt-1 text-xs text-muted">
+            {t.booking.dragHint}
+            {userLoc.accuracy > 0 && ` · ${t.booking.accuracy} ${num(Math.round(userLoc.accuracy))} ${t.booking.m}`}
+          </p>
+        )}
+        {gpsNote && <p className="mt-2 rounded-xl bg-tea/30 px-3 py-2 text-xs font-medium text-brand-950">{gpsNote}</p>}
       </div>
 
       <div className="relative border-y border-line">
-        <MapPicker pickup={pickup} destination={destination} polyline={estimate?.polyline ?? null} onPick={onMapPick} className="h-56 w-full sm:h-64" />
+        <MapPicker
+          pickup={pickup}
+          destination={destination}
+          polyline={estimate?.polyline ?? null}
+          onPick={onMapPick}
+          onDrag={onPinDrag}
+          user={userLoc}
+          onLocate={useCurrentLocation}
+          locateLabel={t.booking.recenter}
+          className="h-64 w-full sm:h-72"
+        />
         {picking && (
           <p className="pointer-events-none absolute inset-x-3 top-3 z-[500] rounded-full bg-charcoal/90 px-4 py-2 text-center text-xs font-medium text-white">
             {t.booking.mapHint} — {picking === "pickup" ? t.booking.setPickup : t.booking.setDestination}
@@ -513,6 +607,7 @@ function PointField(props: {
   onPickMap: () => void;
   onSelect: (p: RoutePoint) => void;
   onClear: () => void;
+  onUseCurrent?: () => void;
 }) {
   const { t } = useI18n();
   const id = `field-${props.letter}`;
@@ -523,7 +618,7 @@ function PointField(props: {
       </span>
       <div className="min-w-0 flex-1">
         <label htmlFor={id} className="block text-[0.7rem] font-semibold uppercase tracking-wide text-muted">{props.label}</label>
-        {props.value ? <p className="truncate text-sm font-semibold text-charcoal">{props.value.label}</p> : <PlaceSearch id={id} placeholder={props.placeholder} onSelect={props.onSelect} scope={props.scope} />}
+        {props.value ? <p className="truncate text-sm font-semibold text-charcoal">{props.value.label}</p> : <PlaceSearch id={id} placeholder={props.placeholder} onSelect={props.onSelect} scope={props.scope} onUseCurrent={props.onUseCurrent} />}
       </div>
       {props.value ? (
         <button type="button" onClick={props.onClear} className="grid size-8 place-items-center rounded-full text-muted hover:bg-surface" aria-label={`${t.common.close}: ${props.label}`}>
